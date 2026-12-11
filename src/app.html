@@ -265,6 +265,38 @@ const Sync = {
     } finally { DB.silent = false; }
     return n;
   },
+  // Verträge als PDF ins Repo legen. Ein GitHub-Job im Daten-Repo lädt sie in die Fricke-Cloud
+  // und meldet in cloud-hochgeladen.json zurück, was angekommen ist.
+  async makePdfs(c, rem, entries) {
+    const seit = Date.now() - 30 * 864e5;   // ältere Vorgänge nicht nachträglich hochladen
+    for (const r of await DB.all('rentals')) {
+      let changed = false;
+      for (const [ph, ok, at] of [['out', r.status === 'offen' || r.status === 'abgeschlossen', r.start_at], ['in', r.status === 'abgeschlossen', r.in_at]]) {
+        if (!ok || r[ph + '_cloud'] || !at || new Date(at) < seit || (r[ph + '_pdf'] && rem.files[r[ph + '_pdf']])) continue;
+        const pdf = await buildPdf(ph === 'out' ? { ...r, status: 'offen' } : r);
+        const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(pdf.blob); });
+        const path = 'pdfs/' + pdf.name;
+        const b = await Sync.req(c, 'POST', `/repos/${c.repo}/git/blobs`, { content: b64, encoding: 'base64' });
+        entries.push({ path, mode: '100644', type: 'blob', sha: b.sha });
+        r[ph + '_pdf'] = path; changed = true;
+      }
+      if (changed) { DB.silent = true; try { await DB.put('rentals', r); } finally { DB.silent = false; } }
+    }
+  },
+  async applyCloud(c, rem, st) {
+    const sha = rem.files['cloud-hochgeladen.json'];
+    if (!sha || sha === st.cloudSha) return;
+    const map = await Sync.getJson(c, rem, 'cloud-hochgeladen.json');
+    DB.silent = true;
+    try {
+      for (const r of await DB.all('rentals')) {
+        let changed = false;
+        for (const ph of ['out', 'in']) if (r[ph + '_pdf'] && map[r[ph + '_pdf']] && !r[ph + '_cloud']) { r[ph + '_cloud'] = map[r[ph + '_pdf']]; changed = true; }
+        if (changed) { await DB.put('rentals', r); Sync.pendingImported = true; }
+      }
+    } finally { DB.silent = false; }
+    await Sync.setState({ cloudSha: sha });
+  },
   markDirty() {
     if (Buero.on) return;
     Sync.setState({ dirty: true }).catch(() => {});
@@ -291,6 +323,8 @@ const Sync = {
         pending = await Sync.importPending(await Sync.getJson(c, rem, 'vormerkungen.json'));
         entries0.push({ path: 'vormerkungen.json', mode: '100644', type: 'blob', sha: null });
       }
+      await Sync.applyCloud(c, rem, st);
+      await Sync.makePdfs(c, rem, entries0);
       const [vehicles, rentals, photos, settings, customers] = await Promise.all([DB.all('vehicles'), DB.all('rentals'), DB.all('photos'), DB.get('kv', 'settings'), DB.all('customers')]);
       const entries = entries0, wanted = new Set();
       const blob = async (path, base64) => {
@@ -348,7 +382,7 @@ const Sync = {
     } finally {
       Sync.busy = false;
       if (Sync.again) { Sync.again = false; Sync.up().catch(() => {}); }
-      if (Sync.pendingImported) { Sync.pendingImported = false; const h = location.hash || '#/'; if (h === '#/' || h.startsWith('#/vorgaenge')) route(); } else Sync.refreshBanner();
+      if (Sync.pendingImported) { Sync.pendingImported = false; const h = location.hash || '#/'; if (h === '#/' || h.startsWith('#/vorgaenge') || h.startsWith('#/vorgang/')) route(); } else Sync.refreshBanner();
     }
   },
   // Stand aus GitHub übernehmen (ersetzt alle Daten auf dem Tablet)
@@ -416,7 +450,8 @@ const Sync = {
         return;
       }
       if (Sync.changed(rem, st)) { Sync.conflict = { sha: rem.sha, date: rem.date }; Sync.refreshBanner(); return; }
-      if (st.dirty || !rem.files['daten.json'] || rem.files['vormerkungen.json']) await Sync.up();
+      const cloud = rem.files['cloud-hochgeladen.json'];
+      if (st.dirty || !rem.files['daten.json'] || rem.files['vormerkungen.json'] || (cloud && cloud !== st.cloudSha)) await Sync.up();
     } catch (e) { await Sync.setState({ error: e.message, errorAt: new Date().toISOString() }); Sync.refreshBanner(); }
   },
   refreshBanner() { if ((location.hash || '#/') === '#/' || location.hash === '') route(); },
@@ -1444,7 +1479,7 @@ async function viewRental(id) {
       </div>
       <p class="mut no-buero">E-Mail: Mail-App im Teilen-Menü wählen. Die Empfängeradresse ${st.empfaenger_email ? `<b>${esc(st.empfaenger_email)}</b> wird in die Zwischenablage kopiert und muss im Feld „An“ eingefügt werden` : '<b>ist noch nicht in den Einstellungen hinterlegt</b>'}.<br>
       Cloud: PDF wird gespeichert und die Fricke-Cloud geöffnet. Dort „Hochladen“ tippen und die Datei aus „Downloads“ wählen.${st.cloud_link ? '' : ' <b>Cloud-Link fehlt noch in den Einstellungen.</b>'}</p>
-      ${stat('E-Mail', r[P + 'mail'])}${stat('Cloud', r[P + 'cloud'])}
+      ${stat('E-Mail', r[P + 'mail'])}${r[P + 'pdf'] && !r[P + 'cloud'] ? '<div class="status-line" style="background:#fff3e0">Cloud: wird automatisch abgelegt (dauert meist 1 bis 2 Minuten)</div>' : stat('Cloud', r[P + 'cloud'])}
       <div class="actions no-buero">${!r[P + 'mail'] ? '<button class="btn sec small" data-mark="mail">E-Mail als erledigt markieren</button>' : ''}${!r[P + 'cloud'] ? '<button class="btn sec small" data-mark="cloud">Cloud als erledigt markieren</button>' : ''}
       ${!done ? `<a class="btn ok small" href="#/checkin/${r.id}">Check-In (Rücknahme)</a>` : ''}</div>
     </div>
