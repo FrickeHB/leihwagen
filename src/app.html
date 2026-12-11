@@ -910,6 +910,7 @@ async function buildPdf(r) {
 
   y = Math.max(y + 60, 455);
   sigBlock(L, y, 225, r.out_signatur, fmtDT(r.start_at), 'Datum, Unterschrift Kunde/Fahrer', 'FAHRZEUG - AUSGABE');
+  if (r.schluessel_bereit && !r.out_signatur) { font(8, 'bold'); T('Schlüssel bereitgelegt,', L + 4, y - 40); font(8); T('Übergabe ohne Mitarbeiter, ohne Unterschrift', L + 4, y - 30); }
   sigBlock(L + 245, y, W - 245, r.out_sig_vermieter, r.out_mitarbeiter || '', 'Unterschrift Vermieter', 'FAHRZEUG - AUSGABE');
 
   y += 42;
@@ -1144,7 +1145,7 @@ async function viewCheckout(vehicleId, q = {}) {
     <div class="card"><h2>Fahrer</h2>
       <div id="fChips"></div>
       <label class="check"><input type="checkbox" id="same"> Fahrer ist der Kunde (Name/Adresse übernehmen)</label><br>
-      <div class="row">${inp('fahrer_name', 'Name Fahrer *')}${inp('fahrer_geburtsdatum', 'Geburtsdatum', 'date')}${inp('fahrer_telefon', 'Telefon Fahrer', 'tel')}</div>
+      <div class="row">${inp('fahrer_name', '<span id="lFahrer">Name Fahrer *</span>')}${inp('fahrer_geburtsdatum', 'Geburtsdatum', 'date')}${inp('fahrer_telefon', 'Telefon Fahrer', 'tel')}</div>
       <div class="row">${inp('fahrer_strasse', 'Straße & Hausnummer')}${inp('fahrer_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('fahrer_ort', 'Ort')}</div>
       <div class="row">${inp('fuehrerschein_nr', 'Führerschein-Nr.')}${inp('fuehrerschein_klasse', 'Führerscheinklasse', 'text', 'placeholder="z.B. B, C, CE"')}${inp('fuehrerschein_datum', 'ausgestellt am', 'date')}</div>
       <div class="row">${inp('ausweis_nr', 'Ausweis-Nr.')}</div>
@@ -1169,8 +1170,9 @@ async function viewCheckout(vehicleId, q = {}) {
     <div class="card only-out"><h2>Schäden / Mängel vor Fahrtbeginn</h2><div id="dmg"></div></div>
     <div class="card only-out"><h2>Vereinbarung & Unterschriften</h2>
       <div class="terms">Pro angebrochenen Kalendertag wird eine Gebühr von ${esc(st.tagesgebuehr)} € fällig.\n\n${esc(st.vereinbarung)}</div>
-      <label class="check"><input type="checkbox" id="agb"> Kunde/Fahrer hat die Vereinbarung gelesen und akzeptiert *</label><br>
-      ${sigHtml('sigK', 'Unterschrift Kunde/Fahrer *')}
+      <label class="check" style="margin-bottom:14px"><input type="checkbox" id="schluessel"> Schlüssel bereitgelegt: Übergabe ohne Mitarbeiter (z.B. über Nacht), ohne Fahrer und ohne Unterschrift des Kunden</label>
+      <div id="kundeSig"><label class="check"><input type="checkbox" id="agb"> Kunde/Fahrer hat die Vereinbarung gelesen und akzeptiert *</label><br>
+      ${sigHtml('sigK', 'Unterschrift Kunde/Fahrer *')}</div>
       <div class="row" style="margin-top:14px">${inp('out_mitarbeiter', 'Mitarbeiter (Vermieter) *', 'text', `value="${esc(localStorage.mitarbeiter || '')}"`)}</div>
       ${sigHtml('sigV', 'Unterschrift Vermieter *')}
     </div>
@@ -1201,6 +1203,9 @@ async function viewCheckout(vehicleId, q = {}) {
   };
   const apply = () => {
     const out = s.mode === 'ausgabe';
+    const ohne = out && $('#schluessel').checked;
+    $('#kundeSig').classList.toggle('hide', ohne);
+    $('#lFahrer').textContent = out && !ohne ? 'Name Fahrer *' : 'Name Fahrer';
     $$('.only-out', f).forEach((el) => el.classList.toggle('hide', !out));
     $('#lStart').textContent = out ? 'Ausgabe' : 'Abholung geplant';
     $('#submitBtn').textContent = out ? (res ? 'Vormerkung ausgeben: Check-Out abschließen' : 'Check-Out abschließen') : (res ? 'Vormerkung speichern' : 'Vormerken');
@@ -1210,6 +1215,7 @@ async function viewCheckout(vehicleId, q = {}) {
       + (ov.length ? `<div class="warnbox">Überschneidung mit: ${ov.map((r) => `${r.status === 'offen' ? 'Vermietung' : 'Vormerkung'} ${r.id} (${esc(kundeLabel(r))}, ${fmtDT(r.start_at)} bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'})`).join('; ')}</div>` : '');
   };
   $('[data-seg=mode]', f).addEventListener('click', () => setTimeout(apply));
+  $('#schluessel').onchange = apply;
   f.vehicle_id.onchange = () => {
     const nv = vs.find((x) => x.id === Number(f.vehicle_id.value));
     if (f.out_km.value === String(v.km_stand ?? '')) f.out_km.value = nv.km_stand ?? '';
@@ -1267,7 +1273,8 @@ async function viewCheckout(vehicleId, q = {}) {
     const fd = Object.fromEntries(new FormData(f));
     const vid = Number(fd.vehicle_id); delete fd.vehicle_id;
     if (!fd.kunde_name && !fd.kunde_firma) return toast('Kunde (Firma oder Name) fehlt', true);
-    if (!fd.fahrer_name) return toast('Name Fahrer fehlt', true);
+    const ohne = s.mode === 'ausgabe' && $('#schluessel').checked;
+    if (!fd.fahrer_name && s.mode === 'ausgabe' && !ohne) return toast('Name Fahrer fehlt (oder „Schlüssel bereitgelegt“ ankreuzen)', true);
     const base = { ...(res || {}), ...fd, vehicle_id: vid, kunde_fahrzeug: (fd.kunde_fahrzeug || '').toUpperCase(),
       start_at: fromLocalInput(fd.start_at) || new Date().toISOString(), geplant_bis: fromLocalInput(fd.geplant_bis), created_at: res?.created_at || new Date().toISOString() };
     const ov = overlaps();
@@ -1305,10 +1312,10 @@ async function viewCheckout(vehicleId, q = {}) {
     if (fd.out_km === '') return toast('Kilometerstand fehlt', true);
     if (kmLow() && !confirm(`Km-Stand ${fmtKm(int(fd.out_km))} ist kleiner als der letzte bekannte Stand ${fmtKm(v.km_stand)} im Fahrzeugstamm.\n\nTrotzdem übernehmen? Der Fahrzeugstamm wird dann auf diesen Wert korrigiert.`)) return;
     if (s.out_tank == null) return toast('Tankinhalt auswählen', true);
-    if (!fuehrerschein.length && !confirm('Kein Foto vom Führerschein. Trotzdem fortfahren?')) return;
-    if (!$('#agb').checked) return toast('Vereinbarung muss akzeptiert werden', true);
-    const sk = sigK.get(), sv = sigV.get();
-    if (!sk) return toast('Unterschrift Kunde/Fahrer fehlt', true);
+    if (!ohne && !fuehrerschein.length && !confirm('Kein Foto vom Führerschein. Trotzdem fortfahren?')) return;
+    if (!ohne && !$('#agb').checked) return toast('Vereinbarung muss akzeptiert werden', true);
+    const sk = ohne ? null : sigK.get(), sv = sigV.get();
+    if (!ohne && !sk) return toast('Unterschrift Kunde/Fahrer fehlt', true);
     if (!fd.out_mitarbeiter) return toast('Mitarbeiter (Vermieter) fehlt', true);
     if (!sv) return toast('Unterschrift Vermieter fehlt', true);
     if ((await vehiclesWithRental()).find((x) => x.id === vid).rental) return toast('Fahrzeug ist bereits vermietet', true);
@@ -1318,7 +1325,7 @@ async function viewCheckout(vehicleId, q = {}) {
       base.customer_id = await upsertCustomer(base, customerId);
       const r = { ...base, status: 'offen', vorgemerkt_am: res ? res.created_at : undefined,
         out_km: int(fd.out_km), out_tank: s.out_tank, out_sauber_innen: s.out_sauber_innen, out_sauber_aussen: s.out_sauber_aussen,
-        out_signatur: sk, out_sig_vermieter: sv };
+        out_signatur: sk, out_sig_vermieter: sv, schluessel_bereit: ohne || undefined };
       if (!res) r.created_at = new Date().toISOString();
       r.id = await DB.put('rentals', r);
       if (removed.length) await DB.tx(['photos'], 'readwrite', (t) => removed.forEach((id) => t.objectStore('photos').delete(id)));
@@ -1346,8 +1353,9 @@ async function viewCheckin(id) {
   app.innerHTML = `<h1>Check-In <span class="plate">${esc(v.kennzeichen)}</span></h1>
   <div class="card"><h2>Ausgabe-Daten</h2><div class="kv">
     <div>Mieter</div><div>${esc([r.kunde_firma, r.kunde_name].filter(Boolean).join(' / '))}</div>
-    <div>Fahrer</div><div>${esc(r.fahrer_name)}</div>
-    <div>Ausgabe</div><div>${fmtDT(r.start_at)} (vereinbart bis ${fmtDT(r.geplant_bis) || '-'})</div>
+    <div>Fahrer</div><div>${r.fahrer_name ? esc(r.fahrer_name) : '<input name="fahrer_name" form="f" placeholder="nachtragen, falls bekannt" style="max-width:320px;margin:0">'}</div>
+    <div>Ausgabe</div><div>${fmtDT(r.start_at)}${r.schluessel_bereit ? ' <span class="badge res">Schlüssel bereitgelegt</span>' : ''}</div>
+    <div>Vereinbart bis</div><div>${fmtDT(r.geplant_bis) || '-'}</div>
     <div>Km bei Ausgabe</div><div>${fmtKm(r.out_km) || '-'}</div>
     <div>Tank bei Ausgabe</div><div>${r.out_tank ?? '-'}/8</div>
   </div></div>
@@ -1405,6 +1413,7 @@ async function viewCheckin(id) {
         in_neue_schaeden: r.in_schaeden.some((d) => d.neu), in_bemerkung: fd.in_bemerkung, in_mitarbeiter: fd.in_mitarbeiter,
         in_signatur: sk, in_sig_vermieter: sv,
       });
+      if (!r.fahrer_name && (fd.fahrer_name || '').trim()) r.fahrer_name = fd.fahrer_name.trim();
       await DB.put('rentals', r);
       const veh = await DB.get('vehicles', r.vehicle_id);
       if (r.in_km != null) veh.km_stand = r.in_km;
@@ -1498,7 +1507,7 @@ async function viewRental(id) {
       <div>Führerschein</div><div>${esc([r.fuehrerschein_nr, r.fuehrerschein_klasse].filter(Boolean).join(', ') || '-')}</div>
     </div></div>
     <div class="card"><h2>Ausgabe (Check-Out)</h2><div class="kv">
-      <div>Ausgabe</div><div>${fmtDT(r.start_at)} durch ${esc(r.out_mitarbeiter || '-')}</div>
+      <div>Ausgabe</div><div>${fmtDT(r.start_at)} durch ${esc(r.out_mitarbeiter || '-')}${r.schluessel_bereit ? ' <span class="badge res">Schlüssel bereitgelegt, ohne Unterschrift Kunde</span>' : ''}</div>
       <div>Vereinbart bis</div><div>${!done && !Buero.on ? `<input type="datetime-local" id="bis" value="${r.geplant_bis ? toLocalInput(r.geplant_bis) : ''}" style="max-width:260px"> <button class="btn small" id="saveBis">Verlängern / ändern</button>` : fmtDT(r.geplant_bis) || '-'}</div>
       <div>Km / Tank</div><div>${fmtKm(r.out_km) || '-'} / ${r.out_tank ?? '-'}/8</div>
       <div>Schäden</div><div>${(r.out_schaeden || []).length ? r.out_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text)).join('<br>') : 'keine'}</div>
