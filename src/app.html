@@ -177,6 +177,7 @@ const DEFAULTS = {
     + 'AGB: www.fricke-nutzfahrzeuge.de/allgemeine-geschaeftsbedingungen | USt.-ID-Nr. DE 220 502 301 | Steuer-Nr.: 41/205/00062\n'
     + 'Gläubiger-ID: DE31 ZZZ0 0000 1688 70 | UniCredit Bank AG | IBAN: DE35 2003 0000 0030 1651 34 | BIC: HYVE DE MM 300',
   letzte_sicherung: '',
+  mitarbeiter: '',
 };
 async function getSettings() { return { ...DEFAULTS, ...((await DB.get('kv', 'settings')) || {}) }; }
 async function setSettings(s) { await DB.put('kv', { ...(await getSettings()), ...s }, 'settings'); }
@@ -748,6 +749,13 @@ async function savePhotos(rid, phase, fotos, schaeden) {
   return clean;
 }
 
+// Mitarbeiter-Auswahl: Liste aus den Einstellungen, ohne Liste freies Textfeld
+function maField(name, st) {
+  const list = String(st.mitarbeiter || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const cur = localStorage.mitarbeiter || '';
+  if (!list.length) return `<label>Mitarbeiter (Vermieter) *<input name="${name}" required value="${esc(cur)}"></label>`;
+  return `<label>Mitarbeiter (Vermieter) *<select name="${name}" required><option value="">bitte wählen</option>${list.map((n) => `<option ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+}
 async function vehiclesWithRental() {
   const [vs, rs] = await Promise.all([DB.all('vehicles'), DB.all('rentals')]);
   const open = Object.fromEntries(rs.filter((r) => r.status === 'offen').map((r) => [r.vehicle_id, r]));
@@ -1265,7 +1273,7 @@ async function viewCheckout(vehicleId, q = {}) {
       <label class="check" style="margin-bottom:14px"><input type="checkbox" id="schluessel"> Schlüssel bereitgelegt: Übergabe ohne Mitarbeiter (z.B. über Nacht), ohne Fahrer und ohne Unterschrift des Kunden</label>
       <div id="kundeSig"><label class="check"><input type="checkbox" id="agb"> Kunde/Fahrer hat die Vereinbarung gelesen und akzeptiert *</label><br>
       ${sigHtml('sigK', 'Unterschrift Kunde/Fahrer *')}</div>
-      <div class="row" style="margin-top:14px">${inp('out_mitarbeiter', 'Mitarbeiter (Vermieter) *', 'text', `value="${esc(localStorage.mitarbeiter || '')}"`)}</div>
+      <div class="row" style="margin-top:14px">${maField('out_mitarbeiter', st)}</div>
       ${sigHtml('sigV', 'Unterschrift Vermieter *')}
     </div>
     <div class="sticky-submit"><button class="btn ok" style="width:100%" id="submitBtn"></button></div>
@@ -1438,7 +1446,7 @@ async function viewCheckin(id) {
   const r = await DB.get('rentals', id);
   if (!r) throw new Error('Vorgang nicht gefunden');
   if (r.status !== 'offen') { location.hash = `#/vorgang/${id}`; return; }
-  const v = await DB.get('vehicles', r.vehicle_id);
+  const [v, st] = await Promise.all([DB.get('vehicles', r.vehicle_id), getSettings()]);
   const s = { in_tank: null, in_sauber_innen: 'sauber', in_sauber_aussen: 'sauber', fahrzeug_status: 'verfuegbar' };
   const fotos = [], schaeden = [];
   app.innerHTML = `<h1>Check-In <span class="plate">${esc(v.kennzeichen)}</span></h1>
@@ -1473,7 +1481,7 @@ async function viewCheckin(id) {
     <div class="card"><h2>Unterschriften Rücknahme</h2>
       <label class="check" style="margin-bottom:14px"><input type="checkbox" id="schluessel"> Schlüssel abgegeben ohne Mitarbeiter (z.B. eingeworfen über Nacht), ohne Unterschrift des Kunden</label>
       <div id="kundeSig">${sigHtml('sigK', 'Unterschrift Kunde/Fahrer *')}</div>
-      <div class="row" style="margin-top:14px"><label>Mitarbeiter (Vermieter) *<input name="in_mitarbeiter" required value="${esc(localStorage.mitarbeiter || '')}"></label></div>
+      <div class="row" style="margin-top:14px">${maField('in_mitarbeiter', st)}</div>
       ${sigHtml('sigV', 'Unterschrift Vermieter *')}
     </div>
     <div class="sticky-submit"><button class="btn ok" style="width:100%">Check-In abschließen</button></div>
@@ -1496,6 +1504,7 @@ async function viewCheckin(id) {
     const sk = ohne ? null : sigK.get(), sv = sigV.get();
     if (!ohne && !sk) return toast('Unterschrift Kunde/Fahrer fehlt (oder „Schlüssel abgegeben ohne Mitarbeiter“ ankreuzen)', true);
     if (!sv) return toast('Unterschrift Vermieter fehlt', true);
+    if (!fd.in_mitarbeiter) return toast('Mitarbeiter (Vermieter) fehlt', true);
     localStorage.mitarbeiter = fd.in_mitarbeiter;
     busy(true, 'Wird gespeichert...');
     try {
@@ -1939,6 +1948,7 @@ async function viewSettings() {
       <div class="row"><label>Empfänger-E-Mail für Verträge<input name="empfaenger_email" type="email" value="${esc(st.empfaenger_email)}"></label>
       <label>Cloud-Link (Fricke-Cloud Freigabe)<input name="cloud_link" value="${esc(st.cloud_link)}"></label></div>
       <div class="row"><label>Gebühr pro angebrochenem Kalendertag (€)<input name="tagesgebuehr" value="${esc(st.tagesgebuehr)}"></label></div>
+      <label>Mitarbeiter für die Auswahl bei Ausgabe und Rücknahme (ein Name pro Zeile)<textarea name="mitarbeiter" rows="5" placeholder="leer = Name wird eingetippt">${esc(st.mitarbeiter)}</textarea></label>
       <label>Vereinbarung (eine Zeile pro Punkt, mit "✓" beginnen = Haken statt Punkt)<textarea name="vereinbarung" rows="9">${esc(st.vereinbarung)}</textarea></label>
       <label>Fußzeile im Vertrag<textarea name="fusszeile" rows="4">${esc(st.fusszeile)}</textarea></label>
       <div class="actions"><button class="btn">Speichern</button></div>
