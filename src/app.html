@@ -1,0 +1,1030 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#003366">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Fricke Leihwagen</title>
+<!--PWA-->
+<style>
+:root { --blue:#003366; --blue2:#0b4f8a; --bg:#f3f5f8; --card:#fff; --line:#d9dee5; --txt:#1b2430; --mut:#667085; --ok:#16803c; --warn:#c77700; --bad:#c0262d; }
+* { box-sizing: border-box; }
+body { margin:0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background:var(--bg); color:var(--txt); font-size:17px; -webkit-tap-highlight-color: transparent; }
+.top { position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; background:var(--blue); color:#fff; padding:10px 18px; }
+.brand { font-weight:700; font-size:20px; } .brand span { font-weight:400; opacity:.8; }
+nav a { color:#fff; text-decoration:none; padding:10px 14px; border-radius:8px; opacity:.85; }
+nav a.active { background:rgba(255,255,255,.18); opacity:1; }
+main { max-width:1100px; margin:0 auto; padding:18px; }
+h1 { font-size:24px; margin:4px 0 16px; } h2 { font-size:19px; margin:0 0 12px; color:var(--blue); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px; }
+.row { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; }
+label { display:block; font-size:14px; color:var(--mut); margin-bottom:10px; }
+input, select, textarea { width:100%; font:inherit; padding:11px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--txt); margin-top:4px; }
+input:focus, select:focus, textarea:focus { outline:2px solid var(--blue2); border-color:transparent; }
+textarea { min-height:70px; resize:vertical; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; font:inherit; font-weight:600; border:0; border-radius:9px; padding:12px 18px; cursor:pointer; background:var(--blue); color:#fff; text-decoration:none; min-height:48px; }
+.btn.sec { background:#e6ebf2; color:var(--blue); } .btn.ok { background:var(--ok); } .btn.bad { background:var(--bad); } .btn.small { min-height:38px; padding:7px 12px; font-size:15px; }
+.actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
+.veh { display:flex; flex-direction:column; gap:6px; border-left:6px solid var(--ok); }
+.veh.vermietet { border-left-color:var(--blue2); } .veh.werkstatt { border-left-color:var(--warn); } .veh.overdue { border-left-color:var(--bad); }
+.plate { display:inline-block; font-weight:700; font-size:20px; letter-spacing:1px; border:2px solid #222; border-radius:5px; padding:2px 10px; background:#fff; }
+.badge { display:inline-block; font-size:13px; font-weight:600; padding:3px 9px; border-radius:20px; background:#e7f5ec; color:var(--ok); }
+.badge.vermietet { background:#e3eefa; color:var(--blue2); } .badge.werkstatt { background:#fff3e0; color:var(--warn); } .badge.overdue, .badge.bad { background:#fde8e8; color:var(--bad); }
+.mut { color:var(--mut); font-size:15px; }
+.seg { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
+.seg button { flex:1; min-width:90px; font:inherit; font-size:15px; padding:11px 8px; border:1px solid var(--line); background:#fff; border-radius:8px; cursor:pointer; color:var(--txt); }
+.seg button.on { background:var(--blue); color:#fff; border-color:var(--blue); }
+.tank { display:flex; gap:4px; margin-top:6px; }
+.tank button { flex:1; height:48px; border:1px solid var(--line); background:#fff; border-radius:6px; font-size:13px; cursor:pointer; color:var(--mut); }
+.tank button.on { background:linear-gradient(#2f9e5b,#16803c); color:#fff; border-color:#16803c; }
+.photos { display:flex; flex-wrap:wrap; gap:10px; margin-top:8px; }
+.ph { position:relative; width:120px; height:90px; border-radius:8px; overflow:hidden; background:#ddd; border:1px solid var(--line); }
+.ph img { width:100%; height:100%; object-fit:cover; display:block; }
+.ph .x { position:absolute; top:3px; right:3px; width:28px; height:28px; border-radius:50%; border:0; background:rgba(0,0,0,.65); color:#fff; font-size:16px; cursor:pointer; }
+.ph .cap { position:absolute; left:0; right:0; bottom:0; font-size:11px; background:rgba(0,0,0,.55); color:#fff; padding:2px 5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.addph { width:120px; height:90px; border:2px dashed #aab4c2; border-radius:8px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:13px; color:var(--mut); cursor:pointer; background:#fafbfc; padding:4px; }
+.addph input { display:none; }
+.dmg { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:10px; background:#fbfcfd; }
+.dmg.neu { border-color:var(--bad); background:#fff7f7; }
+.sigwrap { border:2px solid var(--blue); border-radius:10px; background:#fff; position:relative; touch-action:none; }
+.sigwrap canvas { display:block; width:100%; height:220px; touch-action:none; }
+.sigwrap .hint { position:absolute; left:14px; bottom:10px; color:#aab; font-size:14px; pointer-events:none; }
+.terms { font-size:14px; color:#333; background:#f6f8fa; border-radius:8px; padding:10px 12px; margin-bottom:10px; white-space:pre-wrap; }
+table { width:100%; border-collapse:collapse; font-size:15px; }
+th, td { text-align:left; padding:9px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--mut); font-weight:600; font-size:13px; }
+tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
+.kv { display:grid; grid-template-columns:170px 1fr; gap:4px 12px; font-size:16px; } .kv div:nth-child(odd) { color:var(--mut); font-size:14px; padding-top:2px; }
+.status-line { font-size:14px; padding:8px 10px; border-radius:6px; background:#fde8e8; margin:4px 0; }
+.status-line.ok { background:#e7f5ec; }
+.check { display:flex; align-items:center; gap:10px; font-size:16px; color:var(--txt); }
+.check input { width:24px; height:24px; margin:0; flex:none; }
+.warnbox { background:#fff3e0; border:1px solid #f0c27a; border-radius:10px; padding:12px 14px; margin-bottom:16px; }
+#toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#222; color:#fff; padding:12px 18px; border-radius:10px; opacity:0; transition:.25s; pointer-events:none; z-index:50; max-width:90vw; }
+#toast.show { opacity:.95; } #toast.err { background:var(--bad); }
+#busy { position:fixed; inset:0; background:rgba(255,255,255,.85); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; z-index:40; font-weight:600; }
+#busy[hidden] { display:none; }
+.spinner { width:46px; height:46px; border:5px solid #cfd8e3; border-top-color:var(--blue); border-radius:50%; animation:spin 1s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.sticky-submit { position:sticky; bottom:0; background:var(--bg); padding:12px 0; border-top:1px solid var(--line); z-index:5; }
+.suggest { border:1px solid var(--line); border-radius:8px; background:#fff; margin-top:4px; max-height:260px; overflow:auto; }
+.suggest div { padding:10px 12px; cursor:pointer; border-bottom:1px solid #eef; } .suggest div:hover { background:#f2f6fb; }
+.send { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; }
+@media (max-width:600px) { .kv { grid-template-columns:1fr; } main { padding:10px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">Fricke <span>Leihwagen</span></div>
+  <nav>
+    <a href="#/" data-nav="/">Übersicht</a>
+    <a href="#/vorgaenge" data-nav="/vorgaenge">Vorgänge</a>
+    <a href="#/einstellungen" data-nav="/einstellungen">Einstellungen</a>
+  </nav>
+</header>
+<main id="app"></main>
+<div id="toast"></div>
+<div id="busy" hidden><div class="spinner"></div><div id="busyText">Bitte warten...</div></div>
+<script>/*JSPDF*/</script>
+<script>
+'use strict';
+const IMG_KOPF = '%%KOPF%%', IMG_KOPF_W = 1082, IMG_KOPF_H = 225;
+const IMG_TUEV = '%%TUEV%%', IMG_TUEV_W = 85, IMG_TUEV_H = 108;
+
+// ================= Datenbank (IndexedDB im Browser) =================
+const DB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('fricke-leihwagen', 1);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        d.createObjectStore('vehicles', { keyPath: 'id', autoIncrement: true });
+        d.createObjectStore('rentals', { keyPath: 'id', autoIncrement: true });
+        d.createObjectStore('photos', { keyPath: 'id', autoIncrement: true }).createIndex('rental_id', 'rental_id');
+        d.createObjectStore('kv');
+      };
+      r.onsuccess = () => { DB.db = r.result; res(); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  tx(stores, mode, fn) {
+    return new Promise((res, rej) => {
+      const t = DB.db.transaction(stores, mode);
+      let out;
+      const rq = fn(t);
+      if (rq && 'onsuccess' in rq) rq.onsuccess = () => (out = rq.result);
+      t.oncomplete = () => res(out);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error || new Error('Speichern abgebrochen (Speicher voll?)'));
+    });
+  },
+  all: (s) => DB.tx([s], 'readonly', (t) => t.objectStore(s).getAll()),
+  get: (s, k) => DB.tx([s], 'readonly', (t) => t.objectStore(s).get(k)),
+  put: (s, v, k) => DB.tx([s], 'readwrite', (t) => t.objectStore(s).put(v, k)),
+  del: (s, k) => DB.tx([s], 'readwrite', (t) => t.objectStore(s).delete(k)),
+  photosOf: (rid) => DB.tx(['photos'], 'readonly', (t) => t.objectStore('photos').index('rental_id').getAll(rid)),
+};
+
+const DEFAULTS = {
+  firma_name: 'FRICKE Nutzfahrzeuge Service GmbH',
+  empfaenger_email: '',
+  cloud_link: '',
+  tagesgebuehr: '35,00',
+  vereinbarung: [
+    'Bei nicht voll nachgefülltem Tank wird bei Abgabe des Fahrzeuges eine Service-Pauschale von 25,00 € fällig + angefallene Tankrechnung.',
+    'Das Fahrzeug kann nur bei Vorlage eines gültigen Führerscheins übergeben werden.',
+    'Die Übergabe des Fahrzeuges ist nur während der Geschäftszeiten möglich.',
+    'Bei Verlassen der Bundesrepublik Deutschland bedarf es einer schriftlichen Zustimmung der FRICKE Nutzfahrzeuge Service GmbH.',
+    'Ohne unterschriebenen Mietvertrag ist keine Aushändigung des Fahrzeuges möglich.',
+    'Bei selbstverschuldeten Schäden beträgt die SB 1000,00 €.',
+    '✓ Das Fahrzeug ist Vollkasko versichert.',
+    '✓ Eine Kopie vom Fahrzeugschein ist im Handschuhfach des Fahrzeuges.',
+  ].join('\n'),
+  fusszeile: 'FRICKE Nutzfahrzeuge Service GmbH | Gustav-de-Laval-Str. 9 | 29683 Bad Fallingbostel | www.fricke-nutzfahrzeuge.de\n'
+    + 'Sitz: Bad Fallingbostel (Amtsgericht Walsrode, HRB 5675) | Geschäftsführer: Patrick Stahmann, Pascal Krella\n'
+    + 'AGB: www.fricke-nutzfahrzeuge.de/allgemeine-geschaeftsbedingungen | USt.-ID-Nr. DE 220 502 301 | Steuer-Nr.: 41/205/00062\n'
+    + 'Gläubiger-ID: DE31 ZZZ0 0000 1688 70 | UniCredit Bank AG | IBAN: DE35 2003 0000 0030 1651 34 | BIC: HYVE DE MM 300',
+  letzte_sicherung: '',
+};
+async function getSettings() { return { ...DEFAULTS, ...((await DB.get('kv', 'settings')) || {}) }; }
+async function setSettings(s) { await DB.put('kv', { ...(await getSettings()), ...s }, 'settings'); }
+
+// ================= Hilfen =================
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const app = $('#app');
+function toast(msg, err) {
+  const t = $('#toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.className = ''), err ? 6000 : 3000);
+}
+function busy(on, text) { $('#busy').hidden = !on; $('#busyText').textContent = text || 'Bitte warten...'; }
+const fmtDT = (s) => (s ? new Date(s).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+const fmtDate = (s) => (s ? new Date(s).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
+const fmtDOnly = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m ? `${m[3]}.${m[2]}.${m[1]}` : (s || ''); };
+const fmtKm = (v) => (v == null || v === '' ? '' : Number(v).toLocaleString('de-DE') + ' km');
+const toLocalInput = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
+const fromLocalInput = (s) => (s ? new Date(s).toISOString() : null);
+const int = (v) => (v === '' || v == null || isNaN(Number(v)) ? null : Math.round(Number(v)));
+const SAUBER = [['sauber', 'sauber'], ['leicht', 'leicht verschmutzt'], ['stark', 'stark verschmutzt']];
+const SAUBER_T = Object.fromEntries(SAUBER);
+const STATUS = { verfuegbar: 'verfügbar', vermietet: 'vermietet', werkstatt: 'Werkstatt' };
+const ART = { ausweis: 'Personalausweis (Kopie)', fuehrerschein: 'Führerschein (Kopie)', schaden: 'Schaden', fahrzeug: 'Fahrzeug' };
+const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
+function kalendertage(a, b) {
+  if (!a || !b) return null;
+  const d = (x) => { const t = new Date(x); return Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()); };
+  return Math.max(1, Math.round((d(b) - d(a)) / 864e5) + 1);
+}
+
+function resizeImage(file, max = 1600, q = 0.8) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve({ data: c.toDataURL('image/jpeg', q), w: c.width, h: c.height });
+    };
+    img.onerror = () => reject(new Error('Bild konnte nicht gelesen werden'));
+    img.src = url;
+  });
+}
+
+class SignaturePad {
+  constructor(wrap) {
+    this.wrap = wrap; this.canvas = $('canvas', wrap); this.ctx = this.canvas.getContext('2d'); this.empty = true;
+    this.resize(); window.addEventListener('resize', () => this.resize());
+    const pos = (e) => { const r = this.canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    this.canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); this.canvas.setPointerCapture(e.pointerId); this.down = true; this.last = pos(e); this.dot(this.last); });
+    this.canvas.addEventListener('pointermove', (e) => { if (!this.down) return; e.preventDefault(); const p = pos(e); this.line(this.last, p); this.last = p; });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => this.canvas.addEventListener(ev, () => (this.down = false)));
+  }
+  resize() {
+    const data = this.empty ? null : this.canvas.toDataURL();
+    const r = this.canvas.getBoundingClientRect(); const dpr = window.devicePixelRatio || 1;
+    if (!r.width) return;
+    this.canvas.width = r.width * dpr; this.canvas.height = r.height * dpr;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.ctx.lineWidth = 2.4; this.ctx.lineCap = 'round'; this.ctx.lineJoin = 'round'; this.ctx.strokeStyle = '#0a1f5c'; this.ctx.fillStyle = '#0a1f5c';
+    if (data) { const i = new Image(); i.onload = () => this.ctx.drawImage(i, 0, 0, r.width, r.height); i.src = data; }
+  }
+  dot([x, y]) { this.ctx.beginPath(); this.ctx.arc(x, y, 1.2, 0, Math.PI * 2); this.ctx.fill(); this.mark(); }
+  line(a, b) { this.ctx.beginPath(); this.ctx.moveTo(a[0], a[1]); this.ctx.lineTo(b[0], b[1]); this.ctx.stroke(); this.mark(); }
+  mark() { this.empty = false; const h = $('.hint', this.wrap); if (h) h.hidden = true; }
+  clear() { this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); this.empty = true; const h = $('.hint', this.wrap); if (h) h.hidden = false; }
+  get() { return this.empty ? null : { data: this.canvas.toDataURL('image/png'), w: this.canvas.width, h: this.canvas.height }; }
+}
+const sigHtml = (id, title) => `
+  <label>${esc(title)}</label>
+  <div class="sigwrap" id="${id}"><canvas></canvas><div class="hint">Hier mit dem Finger oder Stift unterschreiben</div></div>
+  <div class="actions"><button type="button" class="btn sec small" data-clear="${id}">Löschen</button></div>`;
+
+const segHtml = (name, opts, val) => `<div class="seg" data-seg="${name}">${opts.map(([k, l]) => `<button type="button" data-v="${k}" class="${k === val ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>`;
+const tankHtml = (name) => `<div class="tank" data-tank="${name}">${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => `<button type="button" data-v="${i}">${i === 0 ? 'leer' : i === 8 ? 'voll' : i + '/8'}</button>`).join('')}</div>`;
+function bindSeg(root, state) {
+  $$('[data-seg]', root).forEach((g) => g.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    state[g.dataset.seg] = b.dataset.v; $$('button', g).forEach((x) => x.classList.toggle('on', x === b));
+  }));
+  $$('[data-tank]', root).forEach((g) => g.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const v = Number(b.dataset.v); state[g.dataset.tank] = v;
+    $$('button', g).forEach((x) => x.classList.toggle('on', v > 0 && Number(x.dataset.v) <= v && Number(x.dataset.v) > 0));
+    if (v === 0) b.classList.add('on');
+  }));
+}
+
+function photoGroup(el, arr, { art, label, max = 1600 } = {}) {
+  const draw = () => {
+    el.innerHTML = arr.map((p, i) => `<div class="ph"><img src="${p.data}"><button type="button" class="x" data-i="${i}">×</button></div>`).join('')
+      + `<label class="addph">+ ${esc(label || 'Foto')}<input type="file" accept="image/*" multiple></label>`;
+    $$('.x', el).forEach((b) => b.onclick = () => { arr.splice(Number(b.dataset.i), 1); draw(); });
+    $('input', el).onchange = async (e) => {
+      busy(true, 'Foto wird verarbeitet...');
+      try { for (const f of e.target.files) arr.push({ ...(await resizeImage(f, max)), art }); }
+      catch (err) { toast(err.message, true); }
+      busy(false); draw();
+    };
+  };
+  draw();
+}
+
+const POSITIONEN = ['Stoßstange vorne', 'Stoßstange hinten', 'Motorhaube', 'Kotflügel vorne links', 'Kotflügel vorne rechts', 'Tür vorne links', 'Tür vorne rechts', 'Tür hinten links', 'Tür hinten rechts', 'Seitenwand links', 'Seitenwand rechts', 'Heckklappe', 'Dach', 'Frontscheibe', 'Außenspiegel links', 'Außenspiegel rechts', 'Felge', 'Innenraum', 'Sitze'];
+function damageList(el, list, { neuDefault = false, readonly = [] } = {}) {
+  const draw = () => {
+    el.innerHTML = readonly.map((d, i) => `<div class="dmg"><b>Bekannt ${i + 1}:</b> ${esc(d.position ? d.position + ': ' : '')}${esc(d.text)}</div>`).join('')
+      + list.map((d, i) => `<div class="dmg ${d.neu ? 'neu' : ''}" data-i="${i}">
+        <div class="row">
+          <label>Position<input data-k="position" value="${esc(d.position)}" placeholder="z.B. Stoßstange vorne links" list="posList"></label>
+          <label>Beschreibung<input data-k="text" value="${esc(d.text)}" placeholder="z.B. Kratzer 5 cm"></label>
+        </div>
+        ${neuDefault ? `<label class="check"><input type="checkbox" data-k="neu" ${d.neu ? 'checked' : ''}> Neuer Schaden (während der Miete entstanden)</label>` : ''}
+        <div class="photos"></div>
+        <div class="actions"><button type="button" class="btn bad small" data-del="${i}">Schaden entfernen</button></div>
+      </div>`).join('')
+      + `<datalist id="posList">${POSITIONEN.map((x) => `<option value="${x}">`).join('')}</datalist>`
+      + `<div class="actions"><button type="button" class="btn sec" id="addDmg">+ Schaden hinzufügen</button></div>`;
+    $$('.dmg[data-i]', el).forEach((box) => {
+      const d = list[Number(box.dataset.i)];
+      $$('[data-k]', box).forEach((inp) => inp.oninput = inp.onchange = () => {
+        d[inp.dataset.k] = inp.type === 'checkbox' ? inp.checked : inp.value;
+        if (inp.type === 'checkbox') box.classList.toggle('neu', inp.checked);
+      });
+      photoGroup($('.photos', box), d.fotos, { art: 'schaden', label: 'Foto Schaden' });
+    });
+    $$('[data-del]', el).forEach((b) => b.onclick = () => { list.splice(Number(b.dataset.del), 1); draw(); });
+    $('#addDmg', el).onclick = () => { list.push({ position: '', text: '', neu: neuDefault, fotos: [] }); draw(); };
+  };
+  draw();
+}
+
+// Fotos + Schäden eines Vorgangs speichern, gibt bereinigte Schadensliste zurück
+async function savePhotos(rid, phase, fotos, schaeden) {
+  const rows = fotos.map((f) => ({ rental_id: rid, phase, art: f.art, notiz: '', data: f.data, w: f.w, h: f.h }));
+  const clean = [];
+  for (const s of schaeden) {
+    if (!s.text && !s.position && !s.fotos.length) continue;
+    clean.push({ position: s.position || '', text: s.text || '', neu: !!s.neu });
+    const notiz = `Nr. ${clean.length}${s.position ? ' ' + s.position : ''}${s.text ? ' - ' + s.text : ''}${s.neu ? ' (NEU)' : ''}`;
+    for (const f of s.fotos) rows.push({ rental_id: rid, phase, art: 'schaden', notiz, data: f.data, w: f.w, h: f.h });
+  }
+  await DB.tx(['photos'], 'readwrite', (t) => { const st = t.objectStore('photos'); rows.forEach((r) => st.add(r)); });
+  return clean;
+}
+
+async function vehiclesWithRental() {
+  const [vs, rs] = await Promise.all([DB.all('vehicles'), DB.all('rentals')]);
+  const open = Object.fromEntries(rs.filter((r) => r.status === 'offen').map((r) => [r.vehicle_id, r]));
+  return vs.map((v) => ({ ...v, rental: open[v.id] || null, status: open[v.id] ? 'vermietet' : v.status }))
+    .sort((a, b) => a.kennzeichen.localeCompare(b.kennzeichen));
+}
+
+// ================= PDF: PKW-Nutzungsvertrag =================
+async function buildPdf(r) {
+  const v = await DB.get('vehicles', r.vehicle_id);
+  const st = await getSettings();
+  const photos = await DB.photosOf(r.id);
+  const fleet0 = (await DB.all('vehicles')).filter((x) => x.aktiv !== false).sort((a, b) => a.kennzeichen.localeCompare(b.kennzeichen));
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
+  const L = 45, R = 550, W = R - L;
+  const done = r.status === 'abgeschlossen';
+  let pages = 0;
+
+  const font = (size, style = 'normal', color = '#000000') => { doc.setFont('helvetica', style); doc.setFontSize(size); doc.setTextColor(color); };
+  const T = (s, x, y, opt = {}) => {
+    s = String(s ?? '');
+    if (opt.w && opt.oneLine) { const lines = doc.splitTextToSize(s, opt.w); s = lines.length > 1 ? lines[0].replace(/.{0,2}$/, '…') : (lines[0] || ''); }
+    const o = { baseline: 'top' };
+    if (opt.w && !opt.oneLine) o.maxWidth = opt.w;
+    if (opt.align === 'center') { o.align = 'center'; x += opt.w / 2; } else if (opt.align === 'right') { o.align = 'right'; x += opt.w; }
+    doc.text(s, x, y, o);
+    if (opt.w && !opt.oneLine) return y + doc.splitTextToSize(s, opt.w).length * doc.getFontSize() * 1.15;
+    return y + doc.getFontSize() * 1.15;
+  };
+  const line = (x1, y1, x2, y2, w = 0.8) => { doc.setDrawColor(0); doc.setLineWidth(w); doc.line(x1, y1, x2, y2); };
+  const page = () => {
+    if (pages) doc.addPage();
+    pages++;
+    doc.addImage(IMG_KOPF, 'JPEG', 0, 0, 595.28, 595.28 * IMG_KOPF_H / IMG_KOPF_W, 'kopf');
+  };
+  const fit = (img, x, y, w, h, alignBottom) => {
+    if (!img || !img.data) return;
+    const s = Math.min(w / img.w, h / img.h);
+    const iw = img.w * s, ih = img.h * s;
+    try { doc.addImage(img.data, img.data.startsWith('data:image/png') ? 'PNG' : 'JPEG', x + (w - iw) / 2, alignBottom ? y + h - ih : y + (h - ih) / 2, iw, ih); } catch (e) { console.warn(e); }
+  };
+  const field = (x, y, w, value, caption) => {
+    font(11); T(value, x + 2, y, { w: w - 6, oneLine: true });
+    line(x, y + 15, x + w, y + 15);
+    font(7, 'italic', '#333333'); T(caption, x + 4, y + 18);
+  };
+  const cell = (x, y, w, h, text, opt = {}) => {
+    doc.setDrawColor(0); doc.setLineWidth(0.7); doc.rect(x, y, w, h);
+    if (text != null && text !== '') {
+      const sz = opt.size || 9.5;
+      font(sz, opt.bold ? 'bold' : 'normal');
+      T(text, x + 3, y + (h - sz) / 2, { w: w - 6, align: opt.align || 'center', oneLine: true });
+    }
+  };
+  const arrow = (x, y, w) => { line(x, y, x + w - 6, y, 1); doc.setFillColor(0); doc.triangle(x + w - 6, y - 3, x + w, y, x + w - 6, y + 3, 'F'); };
+  const checkbox = (x, y, on) => { doc.setLineWidth(0.8); doc.rect(x, y, 12, 12); if (on) { font(11, 'bold'); T('X', x + 2.5, y + 1); } };
+  const checkmark = (x, y) => { doc.setLineWidth(1); doc.lines([[3, 3], [5, -7]], x, y + 4); };
+  const sigBlock = (x, y, w, img, dateTxt, cap1, cap2) => {
+    fit(img, x + 5, y - 50, w - 10, 38, true);
+    if (dateTxt) { font(8); T(dateTxt, x + 2, y - 9); }
+    line(x, y + 2, x + w, y + 2);
+    font(7, 'italic'); T(cap1, x + 4, y + 5);
+    font(7, 'bold'); T(cap2, x + 4, y + 13);
+  };
+  const km = (v) => (v == null || v === '' ? '' : fmtKm(v));
+  const tank = (v) => (v == null || v === '' ? '' : `${v}/8`);
+
+  // ---------- Seite 1 ----------
+  page();
+  font(15, 'bold'); T('PKW - NUTZUNGSVERTRAG', L, 134);
+  font(8, 'normal', '#555555'); T(`Vorgang Nr. ${r.id}`, L, 140, { w: W, align: 'right' });
+
+  let fleet = fleet0.map((f) => ({ id: f.id, k: f.kennzeichen }));
+  if (!fleet.some((f) => f.id === v.id)) fleet.push({ id: v.id, k: v.kennzeichen });
+  if (fleet.length > 8) fleet = [{ id: v.id, k: v.kennzeichen }];
+  const half = Math.ceil(fleet.length / 2), rowH = 22;
+  let y = 168;
+  for (let i = 0; i < half; i++) {
+    [fleet[i], fleet[i + half]].forEach((f, j) => {
+      const x = L + j * (W / 2);
+      cell(x, y, 38, rowH, f && f.id === v.id ? 'X' : '', { size: 13 });
+      cell(x + 38, y, W / 2 - 38, rowH, f ? f.k : '', { align: 'left', size: 11 });
+    });
+    y += rowH;
+  }
+  font(8.5); T([v.marke, v.modell, v.farbe].filter(Boolean).join(' ') + (v.fin ? `  |  FIN ${v.fin}` : ''), L, y + 4, { w: W });
+
+  y = Math.max(y + 30, 255);
+  field(L, y, 330, [r.kunde_firma, r.kunde_name].filter(Boolean).join(' / '), 'Mieter');
+  field(L + 350, y, W - 350, r.kunde_fahrzeug, 'Kennz. Kundenfahrzeug');
+  y += 40;
+  field(L, y, 210, r.kunde_strasse, 'Straße & Hausnummer');
+  field(L + 225, y, W - 225, [r.kunde_plz, r.kunde_ort].filter(Boolean).join(' '), 'PLZ, Ort');
+  y += 40;
+  field(L, y, 210, r.fahrer_name, 'Fahrer');
+  field(L + 225, y, 120, r.fuehrerschein_klasse, 'Führerscheinklasse');
+  field(L + 360, y, W - 360, fmtDOnly(r.fuehrerschein_datum), 'ausgestellt am');
+  y += 40;
+  field(L, y, 210, [...new Set([r.kunde_telefon, r.fahrer_telefon].filter(Boolean))].join(' / '), 'Telefon');
+  field(L + 225, y, 120, r.fuehrerschein_nr, 'Führerschein-Nr.');
+  field(L + 360, y, W - 360, fmtDOnly(r.fahrer_geburtsdatum), 'Geburtsdatum Fahrer');
+
+  y += 50;
+  const c0 = 65, cw = [92, 70, 78], cLast = W - c0 - 92 - 70 - 78;
+  const xs = [L, L + c0, L + c0 + cw[0], L + c0 + cw[0] + cw[1], L + c0 + cw[0] + cw[1] + cw[2]];
+  const th = 24;
+  cell(xs[0], y, c0, th); arrow(xs[0] + 6, y + th / 2, c0 - 12);
+  cell(xs[1], y, cw[0], th, 'Kilometerstand', { bold: true, size: 8.5 });
+  cell(xs[2], y, cw[1], th, 'Tankinhalt', { bold: true, size: 8.5 });
+  cell(xs[3], y, cw[2], th, 'Datum', { bold: true, size: 8.5 });
+  cell(xs[4], y, cLast, th, 'Vereinbarte Rückgabe', { bold: true, size: 8.5 });
+  y += th;
+  cell(xs[0], y, c0, th, 'Abfahrt', { bold: true, align: 'left', size: 8.5 });
+  cell(xs[1], y, cw[0], th, km(r.out_km));
+  cell(xs[2], y, cw[1], th, tank(r.out_tank));
+  cell(xs[3], y, cw[2], th, fmtDT(r.start_at), { size: 8 });
+  cell(xs[4], y, cLast, th, fmtDT(r.geplant_bis), { size: 8.5 });
+  y += th;
+  cell(xs[0], y, c0, th, 'Rückgabe', { bold: true, align: 'left', size: 8.5 });
+  cell(xs[1], y, cw[0], th, done ? km(r.in_km) : '');
+  cell(xs[2], y, cw[1], th, done ? tank(r.in_tank) : '');
+  cell(xs[3], y, cw[2], th, done ? fmtDT(r.in_at) : '', { size: 8 });
+  y += th;
+  cell(xs[0], y, c0, th); arrow(xs[0] + 6, y + th / 2, c0 - 12);
+  cell(xs[1], y, cw[0], th, 'Gefahrene KM', { bold: true, size: 8.5 });
+  cell(xs[2], y, cw[1], th, 'Betanken', { bold: true, size: 8.5 });
+  cell(xs[3], y, cw[2], th, 'Geprüft am', { bold: true, size: 8.5 });
+  y += th;
+  const gef = done && r.in_km != null && r.out_km != null ? km(r.in_km - r.out_km) : '';
+  const betanken = done ? (r.in_liter ? `${String(r.in_liter).replace('.', ',')} l` : (r.in_tank != null && r.out_tank != null ? (r.in_tank < r.out_tank ? 'ja' : 'nein') : '')) : '';
+  cell(xs[0], y, c0, th, 'Gefahren', { bold: true, align: 'left', size: 8.5 });
+  cell(xs[1], y, cw[0], th, gef);
+  cell(xs[2], y, cw[1], th, betanken);
+  cell(xs[3], y, cw[2], th, done ? fmtDate(r.in_at) : '', { size: 8.5 });
+  y += th + 22;
+
+  const outD = r.out_schaeden || [];
+  const outTxt = [
+    ...(outD.length ? outD.map((d, i) => `${i + 1}. ${d.position ? d.position + ': ' : ''}${d.text || ''}`) : ['Keine Schäden festgestellt.']),
+    `Sauberkeit innen: ${SAUBER_T[r.out_sauber_innen] || '-'}, außen: ${SAUBER_T[r.out_sauber_aussen] || '-'}`,
+    r.out_bemerkung ? `Bemerkung: ${r.out_bemerkung}` : '',
+    photos.some((p) => p.phase === 'checkout' && p.art === 'schaden') ? 'Fotos siehe Anlage.' : '',
+  ].filter(Boolean);
+  font(9);
+  let ty = y;
+  for (const t of outTxt) { if (ty > 715) break; ty = T(t, L + 2, ty, { w: W - 4 }); }
+  const lineY = Math.min(Math.max(ty + 3, y + 15), 735);
+  line(L, lineY, R, lineY);
+  font(7, 'italic'); T('Schäden / Mängel vor Fahrtbeginn', L + 4, lineY + 3);
+
+  // ---------- Seite 2 ----------
+  page();
+  y = 140;
+  cell(L, y, W, 30, 'VEREINBARUNG', { bold: true, size: 12 });
+  y += 30;
+  doc.setLineWidth(0.7); doc.rect(L, y, W / 2, 42); doc.rect(L + W / 2, y, W / 2, 42);
+  font(9.5); T(`Pro angebrochenen Kalendertag wird eine Gebühr von ${st.tagesgebuehr} € fällig.`, L + 6, y + 8, { w: W / 2 - 12 });
+  const nachgetankt = done && r.in_liter > 0;
+  checkbox(L + W / 2 + 6, y + 8, nachgetankt);
+  font(9.5); T('Fahrzeug musste nachgetankt werden.', L + W / 2 + 24, y + 9);
+  y += 42;
+  const tage = done ? (r.in_tage || kalendertage(r.start_at, r.in_at)) : '';
+  doc.setLineWidth(0.7); doc.rect(L, y, W / 2, 22); doc.rect(L + W / 2, y, W / 2, 22);
+  font(9); T(`Tage: ${tage || ''}`, L + 6, y + 7); T(`Liter: ${nachgetankt ? String(r.in_liter).replace('.', ',') : ''}`, L + W / 2 + 6, y + 7);
+  y += 22;
+  const bulletsTop = y;
+  y += 8;
+  for (const raw of String(st.vereinbarung || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+    const isCheck = raw.startsWith('✓');
+    const t = raw.replace(/^[✓•\-*]\s*/, '');
+    if (isCheck) checkmark(L + 8, y + 1); else { doc.setFillColor(0); doc.rect(L + 9, y + 2.5, 3.5, 3.5, 'F'); }
+    font(8.5); y = T(t, L + 22, y, { w: W - 30 }) + 3;
+  }
+  y += 5;
+  doc.setLineWidth(0.7); doc.rect(L, bulletsTop, W, y - bulletsTop);
+
+  y = Math.max(y + 60, 455);
+  sigBlock(L, y, 225, r.out_signatur, fmtDT(r.start_at), 'Datum, Unterschrift Kunde/Fahrer', 'FAHRZEUG - AUSGABE');
+  sigBlock(L + 245, y, W - 245, r.out_sig_vermieter, r.out_mitarbeiter || '', 'Unterschrift Vermieter', 'FAHRZEUG - AUSGABE');
+
+  y += 42;
+  const inD = r.in_schaeden || [];
+  const neue = inD.filter((d) => d.neu);
+  font(10); T('Bei der Rücknahme am', L + 12, y + 1);
+  T(done ? fmtDate(r.in_at) : '', L + 125, y + 1, { w: 90, align: 'center' });
+  line(L + 125, y + 12, L + 215, y + 12, 0.6);
+  checkbox(L + 228, y, done && !neue.length);
+  font(10); T('wurde das Fahrzeug ohne Schäden zurückgegeben.', L + 246, y + 1);
+  checkbox(L + 228, y + 20, done && neue.length > 0);
+  font(10); T('wurden folgende Schäden festgestellt:', L + 246, y + 21);
+  y += 46;
+  const inTxt = done ? [
+    ...neue.map((d, i) => `${i + 1}. ${d.position ? d.position + ': ' : ''}${d.text || ''} (NEU)`),
+    `Sauberkeit innen: ${SAUBER_T[r.in_sauber_innen] || '-'}, außen: ${SAUBER_T[r.in_sauber_aussen] || '-'}`,
+    r.in_bemerkung ? `Bemerkung: ${r.in_bemerkung}` : '',
+    neue.length && photos.some((p) => p.phase === 'checkin' && p.art === 'schaden') ? 'Fotos siehe Anlage.' : '',
+  ].filter(Boolean) : [];
+  font(9);
+  ty = y;
+  for (const t of inTxt) { if (ty > 625) break; ty = T(t, L + 2, ty, { w: W - 4 }); }
+  const l2 = Math.min(Math.max(ty + 3, y + 15), 640);
+  line(L, l2, R, l2);
+  font(7, 'italic'); T('Schäden / Mängel nach Fahrtende', L + 4, l2 + 3);
+
+  y = Math.max(l2 + 80, 720);
+  sigBlock(L, y, 225, done ? r.in_signatur : null, done ? fmtDT(r.in_at) : '', 'Datum, Unterschrift Kunde/Fahrer', 'FAHRZEUG - RÜCKNAHME');
+  sigBlock(L + 245, y, W - 245, done ? r.in_sig_vermieter : null, done ? (r.in_mitarbeiter || '') : '', 'Unterschrift Vermieter', 'FAHRZEUG - RÜCKNAHME');
+
+  // ---------- Anlage Fotos ----------
+  const list = photos.filter((p) => (done ? true : p.phase === 'checkout'));
+  if (list.length) {
+    const cellW = (W - 15) / 2, cellH = 190;
+    let x = L, col = 0, last = null;
+    const np = () => { page(); font(12, 'bold'); T(`Anlage Fotos zu Vorgang ${r.id} (${v.kennzeichen})`, L, 130); return 155; };
+    y = np();
+    for (const p of list) {
+      if (p.phase !== last) {
+        if (col === 1) { col = 0; x = L; y += cellH + 10; }
+        if (y + 20 + cellH > 755) y = np();
+        font(10, 'bold', '#e30613'); T(p.phase === 'checkout' ? 'Bei Ausgabe' : 'Bei Rücknahme', L, y);
+        y += 16; last = p.phase;
+      }
+      if (y + cellH > 755) { y = np(); x = L; col = 0; }
+      fit(p, x, y, cellW, cellH - 22);
+      font(8); T(`${ART[p.art] || p.art}${p.notiz ? ': ' + p.notiz : ''}`, x, y + cellH - 18, { w: cellW, oneLine: true });
+      col++;
+      if (col === 2) { col = 0; x = L; y += cellH + 10; } else x += cellW + 15;
+    }
+  }
+
+  // Fußzeilen
+  for (let i = 1; i <= pages; i++) {
+    doc.setPage(i);
+    font(6.2, 'normal', '#7a7a7a');
+    let fy = 765;
+    for (const l of String(st.fusszeile || '').split('\n')) { T(l, L, fy, { w: 420, oneLine: true }); fy += 8; }
+    doc.addImage(IMG_TUEV, 'JPEG', 485, 761, 52 * IMG_TUEV_W / IMG_TUEV_H, 52, 'tuev');
+    font(7, 'normal', '#555555'); T(`${i}/${pages}`, R - 30, 822, { w: 30, align: 'right' });
+  }
+
+  const date = (done ? r.in_at : r.start_at).slice(0, 10);
+  const name = `PKW-Nutzungsvertrag_${date}_${slug(v.kennzeichen)}_${done ? 'Ruecknahme' : 'Ausgabe'}_Vorgang${r.id}.pdf`;
+  return { blob: doc.output('blob'), name, vehicle: v, settings: st };
+}
+
+// ================= Versand (Teilen-Menü) =================
+async function shareContract(r, ziel) {
+  busy(true, 'Vertrag wird erstellt...');
+  let pdf;
+  try { pdf = await buildPdf(r); } catch (e) { busy(false); toast('PDF-Fehler: ' + e.message, true); return; }
+  busy(false);
+  const { blob, name, vehicle: v, settings: st } = pdf;
+  const file = new File([blob], name, { type: 'application/pdf' });
+  const done = r.status === 'abgeschlossen';
+  const who = r.kunde_firma || r.kunde_name || '';
+  const subject = `[Leihwagen] ${done ? 'Rücknahme' : 'Ausgabe'} ${v.kennzeichen} - ${who}${done && r.in_neue_schaeden ? ' - NEUE SCHÄDEN' : ''}`;
+  const text = `${subject}\nVorgang ${r.id}, Fahrer: ${r.fahrer_name || '-'}\nAusgefüllter PKW-Nutzungsvertrag im Anhang.`;
+  const key = (done ? 'in_' : 'out_') + (ziel === 'mail' ? 'mail' : 'cloud');
+
+  if (ziel === 'pdf') { download(blob, name); return; }
+  if (ziel === 'mail' && st.empfaenger_email) {
+    try { await navigator.clipboard.writeText(st.empfaenger_email); toast(`Empfänger kopiert: ${st.empfaenger_email} (im Mailprogramm einfügen)`); } catch { /* egal */ }
+  }
+  if (ziel === 'mail' && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: subject, text });
+      r[key] = new Date().toISOString();
+      await DB.put('rentals', r);
+      route();
+    } catch (e) { if (e.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + e.message, true); }
+  } else {
+    // Fallback (z.B. PC-Browser): PDF speichern + Mailprogramm bzw. Cloud öffnen
+    download(blob, name);
+    if (ziel === 'mail') location.href = `mailto:${encodeURIComponent(st.empfaenger_email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text + '\n\n(PDF bitte aus dem Download-Ordner anhängen)')}`;
+    else {
+      if (!st.cloud_link) { toast('Cloud-Link fehlt in den Einstellungen', true); return; }
+      alert(`PDF wurde in "Downloads" gespeichert:\n${name}\n\nGleich öffnet sich die Fricke-Cloud. Dort auf "+" bzw. "Hochladen" tippen und die Datei aus "Downloads" wählen.`);
+      window.open(st.cloud_link, '_blank');
+    }
+    if (confirm(ziel === 'mail' ? 'Nach dem Senden als "versendet" markieren?' : 'Hochgeladen? Dann als "abgelegt" markieren.')) {
+      r[key] = new Date().toISOString(); await DB.put('rentals', r); route();
+    }
+  }
+}
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+// ================= Router =================
+const routes = [
+  [/^\/$/, viewOverview],
+  [/^\/checkout\/(\d+)$/, viewCheckout],
+  [/^\/checkin\/(\d+)$/, viewCheckin],
+  [/^\/vorgaenge$/, viewRentals],
+  [/^\/vorgang\/(\d+)$/, viewRental],
+  [/^\/einstellungen$/, viewSettings],
+];
+async function route() {
+  const p = (location.hash || '#/').slice(1) || '/';
+  $$('nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === p || (a.dataset.nav !== '/' && p.startsWith(a.dataset.nav))));
+  for (const [re, fn] of routes) {
+    const m = p.match(re);
+    if (m) { try { await fn(...m.slice(1).map(Number)); } catch (e) { console.error(e); app.innerHTML = `<div class="card">Fehler: ${esc(e.message)}</div>`; } return; }
+  }
+  location.hash = '#/';
+}
+window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); });
+(async () => {
+  try { await DB.open(); } catch (e) { app.innerHTML = `<div class="card">Datenbank kann nicht geöffnet werden: ${esc(e.message)}</div>`; return; }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && document.querySelector('link[rel=manifest]')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  route();
+})();
+
+// ================= Übersicht =================
+async function viewOverview() {
+  const [vs, st, rs] = await Promise.all([vehiclesWithRental(), getSettings(), DB.all('rentals')]);
+  const now = Date.now();
+  const unsent = rs.filter((r) => (!r.out_mail || !r.out_cloud) || (r.status === 'abgeschlossen' && (!r.in_mail || !r.in_cloud)));
+  const backupAge = st.letzte_sicherung ? (now - new Date(st.letzte_sicherung)) / 864e5 : Infinity;
+  app.innerHTML = `<h1>Leihfahrzeuge</h1>
+    ${unsent.length ? `<div class="warnbox"><b>${unsent.length} Vertrag/Verträge</b> noch nicht per Mail oder in die Cloud geschickt: ${unsent.map((r) => `<a href="#/vorgang/${r.id}">Vorgang ${r.id}</a>`).join(', ')}</div>` : ''}
+    ${rs.length && backupAge > 7 ? `<div class="warnbox">Letzte Datensicherung: ${st.letzte_sicherung ? fmtDT(st.letzte_sicherung) : 'noch nie'}. <a href="#/einstellungen">Jetzt sichern</a></div>` : ''}
+    ${!vs.length ? `<div class="card">Noch keine Fahrzeuge angelegt. <a href="#/einstellungen">Jetzt in den Einstellungen anlegen</a>.</div>` : ''}
+    <div class="grid">${vs.filter((v) => v.aktiv !== false || v.rental).map((v) => {
+      const r = v.rental;
+      const overdue = r && r.geplant_bis && new Date(r.geplant_bis) < now;
+      return `<div class="card veh ${v.status} ${overdue ? 'overdue' : ''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="plate">${esc(v.kennzeichen)}</span>
+          <span class="badge ${overdue ? 'overdue' : v.status}">${overdue ? 'überfällig' : STATUS[v.status] || v.status}</span></div>
+        <div>${esc([v.marke, v.modell].filter(Boolean).join(' ') || '-')} <span class="mut">${esc(v.kraftstoff || '')}, ${fmtKm(v.km_stand)}</span></div>
+        ${r ? `<div class="mut">Mieter: <b style="color:#1b2430">${esc(r.kunde_firma || r.kunde_name)}</b>${r.fahrer_name ? `<br>Fahrer: ${esc(r.fahrer_name)}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}` : ''}
+          <br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
+        <div class="actions">
+          ${r ? `<a class="btn ok" href="#/checkin/${r.id}">Check-In (Rücknahme)</a><a class="btn sec" href="#/vorgang/${r.id}">Details</a>`
+            : v.status === 'verfuegbar' ? `<a class="btn" href="#/checkout/${v.id}">Check-Out (Ausgabe)</a>` : ''}
+        </div></div>`;
+    }).join('')}</div>`;
+}
+
+// ================= Check-Out =================
+async function viewCheckout(vehicleId) {
+  const [vs, st, rs] = await Promise.all([vehiclesWithRental(), getSettings(), DB.all('rentals')]);
+  const v = vs.find((x) => x.id === vehicleId);
+  if (!v) throw new Error('Fahrzeug nicht gefunden');
+  if (v.rental) { location.hash = `#/vorgang/${v.rental.id}`; return; }
+  const s = { out_tank: null, out_sauber_innen: 'sauber', out_sauber_aussen: 'sauber' };
+  const ausweis = [], fuehrerschein = [], fahrzeug = [], schaeden = [];
+  const bis = new Date(); bis.setDate(bis.getDate() + 1); bis.setHours(17, 0, 0, 0);
+  const inp = (n, l, t = 'text', extra = '') => `<label>${l}<input name="${n}" type="${t}" ${extra}></label>`;
+
+  app.innerHTML = `<h1>Check-Out <span class="plate">${esc(v.kennzeichen)}</span> <span class="mut">${esc([v.marke, v.modell].filter(Boolean).join(' '))}</span></h1>
+  <form id="f" autocomplete="off">
+    <div class="card"><h2>Kunde / Mieter</h2>
+      <label>Kunde suchen (aus früheren Vorgängen)<input id="kSearch" placeholder="Name, Firma, Kunden-Nr."></label><div id="kSug"></div>
+      <div class="row">${inp('kunde_firma', 'Firma')}${inp('kunde_name', 'Name / Ansprechpartner')}</div>
+      <div class="row">${inp('kunde_strasse', 'Straße & Hausnummer')}${inp('kunde_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('kunde_ort', 'Ort')}</div>
+      <div class="row">${inp('kunde_telefon', 'Telefon', 'tel')}${inp('kunde_email', 'E-Mail', 'email')}${inp('kunde_nr', 'Kunden-Nr.')}</div>
+      <div class="row">${inp('kunde_fahrzeug', 'Kennz. Kundenfahrzeug', 'text', 'style="text-transform:uppercase"')}${inp('auftrag_nr', 'Auftrags-Nr.')}${inp('zweck', 'Zweck', 'text', 'placeholder="z.B. Werkstattersatz"')}</div>
+    </div>
+    <div class="card"><h2>Fahrer</h2>
+      <label class="check"><input type="checkbox" id="same"> Fahrer ist der Kunde (Name/Adresse übernehmen)</label><br>
+      <div class="row">${inp('fahrer_name', 'Name Fahrer *', 'text', 'required')}${inp('fahrer_geburtsdatum', 'Geburtsdatum', 'date')}${inp('fahrer_telefon', 'Telefon Fahrer', 'tel')}</div>
+      <div class="row">${inp('fahrer_strasse', 'Straße & Hausnummer')}${inp('fahrer_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('fahrer_ort', 'Ort')}</div>
+      <div class="row">${inp('fuehrerschein_nr', 'Führerschein-Nr.')}${inp('fuehrerschein_klasse', 'Führerscheinklasse', 'text', 'placeholder="z.B. B, C, CE"')}${inp('fuehrerschein_datum', 'ausgestellt am', 'date')}</div>
+      <div class="row">${inp('ausweis_nr', 'Ausweis-Nr.')}</div>
+      <label>Führerschein (Vorder- und Rückseite)</label><div class="photos" id="phFs"></div>
+      <label style="margin-top:12px">Personalausweis (Vorder- und Rückseite, nur mit Zustimmung)</label><div class="photos" id="phAw"></div>
+    </div>
+    <div class="card"><h2>Mietzeitraum</h2>
+      <div class="row"><label>Ausgabe<input name="start_at" type="datetime-local" value="${toLocalInput(new Date())}"></label>
+      <label>Vereinbarte Rückgabe<input name="geplant_bis" type="datetime-local" value="${toLocalInput(bis)}"></label></div>
+    </div>
+    <div class="card"><h2>Zustand bei Ausgabe</h2>
+      <div class="row"><label>Kilometerstand *<input name="out_km" type="number" inputmode="numeric" required value="${v.km_stand ?? ''}"></label></div>
+      <label>Tankinhalt / Ladestand *</label>${tankHtml('out_tank')}
+      <div class="row" style="margin-top:14px"><div><label>Sauberkeit innen</label>${segHtml('out_sauber_innen', SAUBER, 'sauber')}</div>
+      <div><label>Sauberkeit außen</label>${segHtml('out_sauber_aussen', SAUBER, 'sauber')}</div></div>
+      <label style="margin-top:14px">Fahrzeugfotos (optional, Rundum)</label><div class="photos" id="phFz"></div>
+    </div>
+    <div class="card"><h2>Schäden / Mängel vor Fahrtbeginn</h2><div id="dmg"></div>
+      <label>Bemerkung<textarea name="out_bemerkung"></textarea></label></div>
+    <div class="card"><h2>Vereinbarung & Unterschriften</h2>
+      <div class="terms">Pro angebrochenen Kalendertag wird eine Gebühr von ${esc(st.tagesgebuehr)} € fällig.\n\n${esc(st.vereinbarung)}</div>
+      <label class="check"><input type="checkbox" id="agb"> Kunde/Fahrer hat die Vereinbarung gelesen und akzeptiert *</label><br>
+      ${sigHtml('sigK', 'Unterschrift Kunde/Fahrer *')}
+      <div class="row" style="margin-top:14px">${inp('out_mitarbeiter', 'Mitarbeiter (Vermieter) *', 'text', `required value="${esc(localStorage.mitarbeiter || '')}"`)}</div>
+      ${sigHtml('sigV', 'Unterschrift Vermieter *')}
+    </div>
+    <div class="sticky-submit"><button class="btn ok" style="width:100%">Check-Out abschließen</button></div>
+  </form>`;
+
+  const f = $('#f');
+  bindSeg(f, s);
+  photoGroup($('#phFs'), fuehrerschein, { art: 'fuehrerschein', label: 'Foto Führerschein', max: 2000 });
+  photoGroup($('#phAw'), ausweis, { art: 'ausweis', label: 'Foto Ausweis', max: 2000 });
+  photoGroup($('#phFz'), fahrzeug, { art: 'fahrzeug', label: 'Foto Fahrzeug' });
+  damageList($('#dmg'), schaeden);
+  const sigK = new SignaturePad($('#sigK')), sigV = new SignaturePad($('#sigV'));
+  $$('[data-clear]').forEach((b) => b.onclick = () => (b.dataset.clear === 'sigK' ? sigK : sigV).clear());
+  $('#same').onchange = (e) => {
+    if (!e.target.checked) return;
+    f.fahrer_name.value = f.kunde_name.value; f.fahrer_strasse.value = f.kunde_strasse.value;
+    f.fahrer_plz.value = f.kunde_plz.value; f.fahrer_ort.value = f.kunde_ort.value; f.fahrer_telefon.value = f.kunde_telefon.value;
+  };
+  // Kundensuche aus früheren Vorgängen
+  const FIELDS = ['kunde_firma', 'kunde_name', 'kunde_strasse', 'kunde_plz', 'kunde_ort', 'kunde_telefon', 'kunde_email', 'kunde_nr', 'fahrer_name', 'fahrer_geburtsdatum', 'fahrer_strasse', 'fahrer_plz', 'fahrer_ort', 'fahrer_telefon', 'fuehrerschein_nr', 'fuehrerschein_klasse', 'fuehrerschein_datum', 'ausweis_nr'];
+  $('#kSearch').oninput = (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    if (q.length < 2) { $('#kSug').innerHTML = ''; return; }
+    const seen = new Set();
+    const list = rs.slice().sort((a, b) => b.id - a.id).filter((r) => [r.kunde_firma, r.kunde_name, r.fahrer_name, r.kunde_nr].some((x) => (x || '').toLowerCase().includes(q)))
+      .filter((r) => { const k = [r.kunde_firma, r.kunde_name, r.fahrer_name].join('|'); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 15);
+    $('#kSug').innerHTML = list.length ? `<div class="suggest">${list.map((c, i) => `<div data-i="${i}"><b>${esc(c.kunde_firma || c.kunde_name)}</b> ${c.kunde_firma && c.kunde_name ? esc(c.kunde_name) : ''} <span class="mut">Fahrer: ${esc(c.fahrer_name || '-')}, ${esc(c.kunde_ort || '')}</span></div>`).join('')}</div>` : '<div class="mut">Nichts gefunden</div>';
+    $$('#kSug [data-i]').forEach((d) => d.onclick = () => {
+      const c = list[Number(d.dataset.i)];
+      for (const k of FIELDS) if (f[k] && c[k] != null) f[k].value = c[k];
+      $('#kSug').innerHTML = ''; $('#kSearch').value = '';
+    });
+  };
+
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(f));
+    if (!fd.kunde_name && !fd.kunde_firma) return toast('Kunde (Firma oder Name) fehlt', true);
+    if (s.out_tank == null) return toast('Tankinhalt auswählen', true);
+    if (!fuehrerschein.length && !confirm('Kein Foto vom Führerschein. Trotzdem fortfahren?')) return;
+    if (!$('#agb').checked) return toast('Vereinbarung muss akzeptiert werden', true);
+    const sk = sigK.get(), sv = sigV.get();
+    if (!sk) return toast('Unterschrift Kunde/Fahrer fehlt', true);
+    if (!sv) return toast('Unterschrift Vermieter fehlt', true);
+    if ((await vehiclesWithRental()).find((x) => x.id === v.id).rental) return toast('Fahrzeug ist bereits vermietet', true);
+    localStorage.mitarbeiter = fd.out_mitarbeiter;
+    busy(true, 'Wird gespeichert...');
+    try {
+      const r = { ...fd, vehicle_id: v.id, status: 'offen', kunde_fahrzeug: (fd.kunde_fahrzeug || '').toUpperCase(),
+        start_at: fromLocalInput(fd.start_at) || new Date().toISOString(), geplant_bis: fromLocalInput(fd.geplant_bis),
+        out_km: int(fd.out_km), out_tank: s.out_tank, out_sauber_innen: s.out_sauber_innen, out_sauber_aussen: s.out_sauber_aussen,
+        out_signatur: sk, out_sig_vermieter: sv, created_at: new Date().toISOString() };
+      r.id = await DB.put('rentals', r);
+      r.out_schaeden = await savePhotos(r.id, 'checkout', [...fuehrerschein, ...ausweis, ...fahrzeug], schaeden);
+      await DB.put('rentals', r);
+      const veh = await DB.get('vehicles', v.id);
+      if (r.out_km != null) veh.km_stand = r.out_km;
+      await DB.put('vehicles', veh);
+      busy(false);
+      toast('Check-Out gespeichert. Jetzt Vertrag senden.');
+      location.hash = `#/vorgang/${r.id}`;
+    } catch (err) { busy(false); toast('Fehler beim Speichern: ' + err.message, true); }
+  };
+}
+
+// ================= Check-In =================
+async function viewCheckin(id) {
+  const r = await DB.get('rentals', id);
+  if (!r) throw new Error('Vorgang nicht gefunden');
+  if (r.status !== 'offen') { location.hash = `#/vorgang/${id}`; return; }
+  const v = await DB.get('vehicles', r.vehicle_id);
+  const s = { in_tank: null, in_sauber_innen: 'sauber', in_sauber_aussen: 'sauber', fahrzeug_status: 'verfuegbar' };
+  const fotos = [], schaeden = [];
+  app.innerHTML = `<h1>Check-In <span class="plate">${esc(v.kennzeichen)}</span></h1>
+  <div class="card"><h2>Ausgabe-Daten</h2><div class="kv">
+    <div>Mieter</div><div>${esc([r.kunde_firma, r.kunde_name].filter(Boolean).join(' / '))}</div>
+    <div>Fahrer</div><div>${esc(r.fahrer_name)}</div>
+    <div>Ausgabe</div><div>${fmtDT(r.start_at)} (vereinbart bis ${fmtDT(r.geplant_bis) || '-'})</div>
+    <div>Km bei Ausgabe</div><div>${fmtKm(r.out_km) || '-'}</div>
+    <div>Tank bei Ausgabe</div><div>${r.out_tank ?? '-'}/8</div>
+  </div></div>
+  <form id="f">
+    <div class="card"><h2>Zustand bei Rückgabe</h2>
+      <div class="row"><label>Rückgabe am<input name="in_at" type="datetime-local" value="${toLocalInput(new Date())}"></label>
+      <label>Kilometerstand *<input name="in_km" type="number" inputmode="numeric" required min="${r.out_km || 0}"></label></div>
+      <div id="kmInfo" class="mut"></div>
+      <label style="margin-top:10px">Tankinhalt / Ladestand *</label>${tankHtml('in_tank')}
+      <div class="row" style="margin-top:14px">
+        <label>Nachgetankt (Liter)<input name="in_liter" inputmode="decimal" placeholder="leer = nicht nachgetankt"></label>
+        <label>Berechnete Tage (angebrochene Kalendertage)<input name="in_tage" type="number" value="${kalendertage(r.start_at, new Date())}"></label>
+      </div>
+      <div class="row" style="margin-top:6px"><div><label>Sauberkeit innen</label>${segHtml('in_sauber_innen', SAUBER, 'sauber')}</div>
+      <div><label>Sauberkeit außen</label>${segHtml('in_sauber_aussen', SAUBER, 'sauber')}</div></div>
+      <label style="margin-top:14px">Fahrzeugfotos (optional)</label><div class="photos" id="phFz"></div>
+    </div>
+    <div class="card"><h2>Schäden / Mängel nach Fahrtende</h2>
+      <p class="mut">Bekannte Schäden von der Ausgabe stehen oben. Neue Schäden hinzufügen und als "neu" markieren.</p>
+      <div id="dmg"></div>
+      <label>Bemerkung<textarea name="in_bemerkung"></textarea></label>
+      <label>Fahrzeug danach</label>${segHtml('fahrzeug_status', [['verfuegbar', 'wieder verfügbar'], ['werkstatt', 'in Werkstatt / gesperrt']], 'verfuegbar')}
+    </div>
+    <div class="card"><h2>Unterschriften Rücknahme</h2>
+      ${sigHtml('sigK', 'Unterschrift Kunde/Fahrer *')}
+      <div class="row" style="margin-top:14px"><label>Mitarbeiter (Vermieter) *<input name="in_mitarbeiter" required value="${esc(localStorage.mitarbeiter || '')}"></label></div>
+      ${sigHtml('sigV', 'Unterschrift Vermieter *')}
+    </div>
+    <div class="sticky-submit"><button class="btn ok" style="width:100%">Check-In abschließen</button></div>
+  </form>`;
+  const f = $('#f');
+  bindSeg(f, s);
+  photoGroup($('#phFz'), fotos, { art: 'fahrzeug', label: 'Foto Fahrzeug' });
+  damageList($('#dmg'), schaeden, { neuDefault: true, readonly: r.out_schaeden || [] });
+  const sigK = new SignaturePad($('#sigK')), sigV = new SignaturePad($('#sigV'));
+  $$('[data-clear]').forEach((b) => b.onclick = () => (b.dataset.clear === 'sigK' ? sigK : sigV).clear());
+  f.in_km.oninput = () => { $('#kmInfo').textContent = f.in_km.value ? `Gefahren: ${(Number(f.in_km.value) - (r.out_km || 0)).toLocaleString('de-DE')} km` : ''; };
+  f.in_at.onchange = () => { if (f.in_at.value) f.in_tage.value = kalendertage(r.start_at, f.in_at.value); };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(f));
+    if (s.in_tank == null) return toast('Tankinhalt auswählen', true);
+    if (r.out_km != null && int(fd.in_km) < r.out_km) return toast(`Km-Stand kleiner als bei Ausgabe (${r.out_km})`, true);
+    const sk = sigK.get(), sv = sigV.get();
+    if (!sk) return toast('Unterschrift Kunde/Fahrer fehlt', true);
+    if (!sv) return toast('Unterschrift Vermieter fehlt', true);
+    localStorage.mitarbeiter = fd.in_mitarbeiter;
+    busy(true, 'Wird gespeichert...');
+    try {
+      const liter = parseFloat(String(fd.in_liter || '').replace(',', '.'));
+      r.in_schaeden = await savePhotos(r.id, 'checkin', fotos, schaeden);
+      Object.assign(r, {
+        status: 'abgeschlossen', in_at: fromLocalInput(fd.in_at) || new Date().toISOString(), in_km: int(fd.in_km), in_tank: s.in_tank,
+        in_liter: isNaN(liter) ? null : liter, in_tage: int(fd.in_tage), in_sauber_innen: s.in_sauber_innen, in_sauber_aussen: s.in_sauber_aussen,
+        in_neue_schaeden: r.in_schaeden.some((d) => d.neu), in_bemerkung: fd.in_bemerkung, in_mitarbeiter: fd.in_mitarbeiter,
+        in_signatur: sk, in_sig_vermieter: sv,
+      });
+      await DB.put('rentals', r);
+      const veh = await DB.get('vehicles', r.vehicle_id);
+      if (r.in_km != null) veh.km_stand = r.in_km;
+      veh.status = s.fahrzeug_status === 'werkstatt' ? 'werkstatt' : 'verfuegbar';
+      await DB.put('vehicles', veh);
+      busy(false); toast('Check-In gespeichert. Jetzt Vertrag senden.');
+      location.hash = `#/vorgang/${id}`;
+    } catch (err) { busy(false); toast('Fehler beim Speichern: ' + err.message, true); }
+  };
+}
+
+// ================= Vorgänge =================
+async function viewRentals() {
+  const [rs, vs] = await Promise.all([DB.all('rentals'), DB.all('vehicles')]);
+  const vmap = Object.fromEntries(vs.map((v) => [v.id, v]));
+  app.innerHTML = `<h1>Vorgänge</h1><div class="card"><div class="row">
+    <label>Suche<input id="q" placeholder="Kunde, Fahrer, Kennzeichen, Auftrag"></label>
+    <label>Status<select id="st"><option value="">alle</option><option value="offen">offen (vermietet)</option><option value="abgeschlossen">abgeschlossen</option></select></label>
+  </div><div id="list"></div></div>`;
+  const draw = () => {
+    const q = $('#q').value.trim().toLowerCase(), stv = $('#st').value;
+    const list = rs.filter((r) => (!stv || r.status === stv) && (!q || [r.kunde_firma, r.kunde_name, r.fahrer_name, vmap[r.vehicle_id]?.kennzeichen, r.auftrag_nr].some((x) => (x || '').toLowerCase().includes(q))))
+      .sort((a, b) => b.id - a.id);
+    const ok = (r) => { const p = r.status === 'offen' ? 'out_' : 'in_'; return `${r[p + 'mail'] ? '✔' : '<span style="color:var(--bad)">✖</span>'} / ${r[p + 'cloud'] ? '✔' : '<span style="color:var(--bad)">✖</span>'}`; };
+    $('#list').innerHTML = list.length ? `<table><tr><th>Nr.</th><th>Fahrzeug</th><th>Mieter / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Km</th><th>Mail/Cloud</th></tr>
+      ${list.map((r) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(vmap[r.vehicle_id]?.kennzeichen)}</b></td>
+        <td>${esc(r.kunde_firma || r.kunde_name)}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
+        <td>${fmtDT(r.start_at)}</td>
+        <td>${r.status === 'offen' ? `<span class="badge vermietet">offen</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : fmtDT(r.in_at)}${r.in_neue_schaeden ? '<br><span class="badge bad">neue Schäden</span>' : ''}</td>
+        <td>${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'}</td>
+        <td>${ok(r)}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vorgänge.</p>';
+    $$('#list tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/vorgang/${tr.dataset.id}`));
+  };
+  $('#q').oninput = draw; $('#st').onchange = draw;
+  draw();
+}
+
+async function viewRental(id) {
+  const r = await DB.get('rentals', id);
+  if (!r) throw new Error('Vorgang nicht gefunden');
+  const [v, photos, st] = await Promise.all([DB.get('vehicles', r.vehicle_id), DB.photosOf(id), getSettings()]);
+  const done = r.status === 'abgeschlossen';
+  const P = done ? 'in_' : 'out_';
+  const overdue = !done && r.geplant_bis && new Date(r.geplant_bis) < Date.now();
+  const phHtml = (list) => list.length ? `<div class="photos">${list.map((p) => `<div class="ph"><img src="${p.data}" loading="lazy"><div class="cap">${esc(ART[p.art] || p.art)}${p.notiz ? ': ' + esc(p.notiz) : ''}</div></div>`).join('')}</div>` : '<p class="mut">Keine Fotos</p>';
+  const stat = (label, val) => `<div class="status-line ${val ? 'ok' : ''}">${label}: ${val ? 'erledigt am ' + fmtDT(val) : '<b>noch offen</b>'}</div>`;
+  app.innerHTML = `<h1>Vorgang ${r.id} <span class="plate">${esc(v.kennzeichen)}</span>
+      <span class="badge ${!done ? (overdue ? 'overdue' : 'vermietet') : ''}">${!done ? (overdue ? 'überfällig' : 'vermietet') : 'abgeschlossen'}</span></h1>
+    <div class="card"><h2>${done ? 'Rücknahme-Vertrag' : 'Ausgabe-Vertrag'} senden</h2>
+      <div class="send">
+        <button class="btn" data-share="mail">Per E-Mail senden</button>
+        <button class="btn" data-share="cloud">In Fricke-Cloud ablegen</button>
+        <button class="btn sec" data-share="pdf">PDF ansehen / speichern</button>
+      </div>
+      <p class="mut">E-Mail: Mail-App im Teilen-Menü wählen. Die Empfängeradresse ${st.empfaenger_email ? `<b>${esc(st.empfaenger_email)}</b> wird in die Zwischenablage kopiert und muss im Feld „An“ eingefügt werden` : '<b>ist noch nicht in den Einstellungen hinterlegt</b>'}.<br>
+      Cloud: PDF wird gespeichert und die Fricke-Cloud geöffnet. Dort „Hochladen“ tippen und die Datei aus „Downloads“ wählen.${st.cloud_link ? '' : ' <b>Cloud-Link fehlt noch in den Einstellungen.</b>'}</p>
+      ${stat('E-Mail', r[P + 'mail'])}${stat('Cloud', r[P + 'cloud'])}
+      <div class="actions">${!r[P + 'mail'] ? '<button class="btn sec small" data-mark="mail">E-Mail als erledigt markieren</button>' : ''}${!r[P + 'cloud'] ? '<button class="btn sec small" data-mark="cloud">Cloud als erledigt markieren</button>' : ''}
+      ${!done ? `<a class="btn ok small" href="#/checkin/${r.id}">Check-In (Rücknahme)</a>` : ''}</div>
+    </div>
+    <div class="card"><h2>Mieter & Fahrer</h2><div class="kv">
+      <div>Firma</div><div>${esc(r.kunde_firma || '-')}</div><div>Name</div><div>${esc(r.kunde_name || '-')}</div>
+      <div>Anschrift</div><div>${esc([r.kunde_strasse, [r.kunde_plz, r.kunde_ort].filter(Boolean).join(' ')].filter(Boolean).join(', ') || '-')}</div>
+      <div>Telefon / E-Mail</div><div>${esc([r.kunde_telefon, r.kunde_email].filter(Boolean).join(' / ') || '-')}</div>
+      <div>Kunden-/Auftrags-Nr.</div><div>${esc([r.kunde_nr, r.auftrag_nr].filter(Boolean).join(' / ') || '-')}</div>
+      <div>Kundenfahrzeug</div><div>${esc(r.kunde_fahrzeug || '-')}</div>
+      <div>Fahrer</div><div>${esc(r.fahrer_name || '-')}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}</div>
+      <div>Führerschein</div><div>${esc([r.fuehrerschein_nr, r.fuehrerschein_klasse].filter(Boolean).join(', ') || '-')}</div>
+    </div></div>
+    <div class="card"><h2>Ausgabe (Check-Out)</h2><div class="kv">
+      <div>Ausgabe</div><div>${fmtDT(r.start_at)} durch ${esc(r.out_mitarbeiter || '-')}</div>
+      <div>Vereinbart bis</div><div>${!done ? `<input type="datetime-local" id="bis" value="${r.geplant_bis ? toLocalInput(r.geplant_bis) : ''}" style="max-width:260px"> <button class="btn small" id="saveBis">Verlängern / ändern</button>` : fmtDT(r.geplant_bis) || '-'}</div>
+      <div>Km / Tank</div><div>${fmtKm(r.out_km) || '-'} / ${r.out_tank ?? '-'}/8</div>
+      <div>Schäden</div><div>${(r.out_schaeden || []).length ? r.out_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text)).join('<br>') : 'keine'}</div>
+    </div>
+    ${done ? stat('Ausgabe-Vertrag per E-Mail', r.out_mail) + stat('Ausgabe-Vertrag in Cloud', r.out_cloud) : ''}
+    ${phHtml(photos.filter((p) => p.phase === 'checkout'))}</div>
+    ${done ? `<div class="card"><h2>Rücknahme (Check-In)</h2><div class="kv">
+      <div>Rückgabe</div><div>${fmtDT(r.in_at)} durch ${esc(r.in_mitarbeiter || '-')}</div>
+      <div>Km / Tank</div><div>${fmtKm(r.in_km) || '-'} / ${r.in_tank ?? '-'}/8 (gefahren ${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'} km)</div>
+      <div>Tage / nachgetankt</div><div>${r.in_tage ?? '-'} / ${r.in_liter ? String(r.in_liter).replace('.', ',') + ' l' : 'nein'}</div>
+      <div>Schäden</div><div>${(r.in_schaeden || []).length ? r.in_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text) + (d.neu ? ' <span class="badge bad">neu</span>' : '')).join('<br>') : 'keine'}</div>
+    </div>${phHtml(photos.filter((p) => p.phase === 'checkin'))}</div>` : ''}
+    <div class="actions"><button class="btn bad small" id="delR">Vorgang löschen</button></div>`;
+  $$('[data-share]').forEach((b) => b.onclick = () => shareContract(r, b.dataset.share));
+  $$('[data-mark]').forEach((b) => b.onclick = async () => { r[P + b.dataset.mark] = new Date().toISOString(); await DB.put('rentals', r); route(); });
+  if ($('#saveBis')) $('#saveBis').onclick = async () => { r.geplant_bis = fromLocalInput($('#bis').value); await DB.put('rentals', r); toast('Gespeichert'); };
+  $('#delR').onclick = async () => {
+    if (!confirm(`Vorgang ${r.id} mit allen Fotos endgültig löschen?`)) return;
+    await DB.tx(['rentals', 'photos'], 'readwrite', (t) => { t.objectStore('rentals').delete(r.id); photos.forEach((p) => t.objectStore('photos').delete(p.id)); });
+    toast('Vorgang gelöscht'); location.hash = '#/vorgaenge';
+  };
+}
+
+// ================= Einstellungen =================
+async function viewSettings() {
+  const [vs, st] = await Promise.all([vehiclesWithRental(), getSettings()]);
+  let usage = '';
+  if (navigator.storage && navigator.storage.estimate) {
+    const e = await navigator.storage.estimate();
+    usage = `Belegter Speicher: ${(e.usage / 1048576).toFixed(1)} MB von ca. ${(e.quota / 1048576).toFixed(0)} MB`;
+  }
+  const persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false;
+  app.innerHTML = `<h1>Einstellungen</h1>
+    <div class="card"><h2>Leihfahrzeuge</h2>
+      <table><tr><th>Kennzeichen</th><th>Fahrzeug</th><th>Km</th><th>Status</th><th></th></tr>
+      ${vs.map((v) => `<tr><td><b>${esc(v.kennzeichen)}</b>${v.aktiv === false ? ' <span class="mut">(inaktiv)</span>' : ''}</td><td>${esc([v.marke, v.modell].filter(Boolean).join(' '))}<br><span class="mut">${esc(v.kraftstoff || '')}</span></td>
+        <td>${fmtKm(v.km_stand)}</td><td>${STATUS[v.status] || v.status}</td><td><button class="btn sec small" data-edit="${v.id}">Bearbeiten</button></td></tr>`).join('')}
+      </table>
+      <div class="actions"><button class="btn" id="newV">+ Fahrzeug anlegen</button></div>
+      <div id="vForm"></div>
+    </div>
+    <form class="card" id="sf"><h2>Versand & Vertrag</h2>
+      <div class="row"><label>Empfänger-E-Mail für Verträge<input name="empfaenger_email" type="email" value="${esc(st.empfaenger_email)}"></label>
+      <label>Cloud-Link (Fricke-Cloud Freigabe)<input name="cloud_link" value="${esc(st.cloud_link)}"></label></div>
+      <div class="row"><label>Gebühr pro angebrochenem Kalendertag (€)<input name="tagesgebuehr" value="${esc(st.tagesgebuehr)}"></label></div>
+      <label>Vereinbarung (eine Zeile pro Punkt, mit "✓" beginnen = Haken statt Punkt)<textarea name="vereinbarung" rows="9">${esc(st.vereinbarung)}</textarea></label>
+      <label>Fußzeile im Vertrag<textarea name="fusszeile" rows="4">${esc(st.fusszeile)}</textarea></label>
+      <div class="actions"><button class="btn">Speichern</button></div>
+    </form>
+    <div class="card"><h2>Datensicherung</h2>
+      <p class="mut">Alle Daten liegen nur auf diesem Tablet im Browser. Browserdaten löschen, Browser-Neuinstallation oder ein defektes Tablet = Daten weg.
+      Darum regelmäßig sichern und die Sicherungsdatei in der Cloud ablegen.</p>
+      <div class="status-line ${st.letzte_sicherung ? 'ok' : ''}">Letzte Sicherung: ${st.letzte_sicherung ? fmtDT(st.letzte_sicherung) : '<b>noch nie</b>'}</div>
+      <p class="mut">${usage}${usage ? '. ' : ''}Dauerhafter Speicher: ${persisted ? 'ja' : 'nicht bestätigt (App zum Startbildschirm hinzufügen hilft)'}</p>
+      <div class="actions"><button class="btn" id="bkExp">Sicherung erstellen</button>
+      <label class="btn sec" style="margin:0">Sicherung einspielen<input type="file" id="bkImp" accept=".json,application/json" hidden></label></div>
+    </div>`;
+
+  const vForm = (v = {}) => {
+    $('#vForm').innerHTML = `<form class="card" id="vf" style="margin-top:14px;background:#f8fafc"><h2>${v.id ? 'Fahrzeug bearbeiten' : 'Neues Fahrzeug'}</h2>
+      <div class="row"><label>Kennzeichen *<input name="kennzeichen" required value="${esc(v.kennzeichen)}" style="text-transform:uppercase" placeholder="HB-AB755"></label>
+      <label>Marke<input name="marke" value="${esc(v.marke)}"></label><label>Modell<input name="modell" value="${esc(v.modell)}"></label></div>
+      <div class="row"><label>Farbe<input name="farbe" value="${esc(v.farbe)}"></label><label>FIN<input name="fin" value="${esc(v.fin)}"></label>
+      <label>Kraftstoff<select name="kraftstoff">${['Benzin', 'Diesel', 'Hybrid', 'Elektro'].map((k) => `<option ${v.kraftstoff === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label></div>
+      <div class="row"><label>Km-Stand<input name="km_stand" type="number" value="${esc(v.km_stand ?? '')}"></label><label>HU/TÜV bis<input name="tuev_bis" type="month" value="${esc(v.tuev_bis)}"></label>
+      ${v.rental ? '<label>Status<input value="vermietet" disabled></label>' : `<label>Status<select name="status">${[['verfuegbar', 'verfügbar'], ['werkstatt', 'Werkstatt']].map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`}</div>
+      <label>Notizen<textarea name="notizen">${esc(v.notizen)}</textarea></label>
+      ${v.id ? `<label class="check"><input type="checkbox" name="aktiv" ${v.aktiv !== false ? 'checked' : ''}> aktiv (wird zur Vermietung angeboten)</label>` : ''}
+      <div class="actions"><button class="btn">Speichern</button><button type="button" class="btn sec" id="vCancel">Abbrechen</button>
+      ${v.id ? '<button type="button" class="btn bad" id="vDel">Löschen</button>' : ''}</div></form>`;
+    $('#vForm').scrollIntoView({ behavior: 'smooth' });
+    $('#vCancel').onclick = () => ($('#vForm').innerHTML = '');
+    if ($('#vDel')) $('#vDel').onclick = async () => {
+      const used = (await DB.all('rentals')).some((r) => r.vehicle_id === v.id);
+      if (used) { if (!confirm('Fahrzeug hat Vorgänge und wird nur deaktiviert. OK?')) return; const x = await DB.get('vehicles', v.id); x.aktiv = false; await DB.put('vehicles', x); }
+      else { if (!confirm(`${v.kennzeichen} wirklich löschen?`)) return; await DB.del('vehicles', v.id); }
+      toast('Erledigt'); viewSettings();
+    };
+    $('#vf').onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = Object.fromEntries(new FormData(e.target));
+      fd.kennzeichen = fd.kennzeichen.toUpperCase().trim();
+      const all = await DB.all('vehicles');
+      if (all.some((x) => x.kennzeichen === fd.kennzeichen && x.id !== v.id)) return toast('Kennzeichen existiert bereits', true);
+      const old = v.id ? await DB.get('vehicles', v.id) : {};
+      const nv = { ...old, ...fd, km_stand: int(fd.km_stand) || 0, status: fd.status || old.status || 'verfuegbar', aktiv: v.id ? e.target.aktiv.checked : true };
+      if (v.rental && !nv.aktiv) return toast('Vermietetes Fahrzeug kann nicht deaktiviert werden', true);
+      await DB.put('vehicles', nv);
+      toast('Gespeichert'); viewSettings();
+    };
+  };
+  $('#newV').onclick = () => vForm();
+  $$('[data-edit]').forEach((b) => b.onclick = () => vForm(vs.find((x) => String(x.id) === b.dataset.edit)));
+
+  $('#sf').onsubmit = async (e) => {
+    e.preventDefault();
+    await setSettings(Object.fromEntries(new FormData(e.target)));
+    toast('Einstellungen gespeichert');
+  };
+
+  $('#bkExp').onclick = async () => {
+    busy(true, 'Sicherung wird erstellt...');
+    const data = { app: 'fricke-leihwagen', version: 1, erstellt: new Date().toISOString(),
+      vehicles: await DB.all('vehicles'), rentals: await DB.all('rentals'), photos: await DB.all('photos'), settings: await DB.get('kv', 'settings') || {} };
+    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+    const name = `Leihwagen-Sicherung_${new Date().toISOString().slice(0, 10)}.json`;
+    busy(false);
+    download(blob, name);
+    const ok = confirm(`Sicherung wurde in "Downloads" gespeichert:\n${name}\n\nBitte jetzt in die Fricke-Cloud hochladen. Als gesichert markieren?`);
+    if (ok && st.cloud_link) window.open(st.cloud_link, '_blank');
+    if (ok) { await setSettings({ letzte_sicherung: new Date().toISOString() }); viewSettings(); }
+  };
+  $('#bkImp').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    let data;
+    try { data = JSON.parse(await f.text()); if (data.app !== 'fricke-leihwagen') throw new Error('Keine Leihwagen-Sicherung'); }
+    catch (err) { return toast('Datei ungültig: ' + err.message, true); }
+    if (!confirm(`Sicherung vom ${fmtDT(data.erstellt)} einspielen? Alle aktuellen Daten auf diesem Tablet werden ERSETZT.`)) return;
+    busy(true, 'Sicherung wird eingespielt...');
+    try {
+      await DB.tx(['vehicles', 'rentals', 'photos', 'kv'], 'readwrite', (t) => {
+        for (const s of ['vehicles', 'rentals', 'photos']) { const os = t.objectStore(s); os.clear(); (data[s] || []).forEach((x) => os.put(x)); }
+        t.objectStore('kv').put(data.settings || {}, 'settings');
+      });
+      busy(false); toast('Sicherung eingespielt'); viewSettings();
+    } catch (err) { busy(false); toast('Fehler: ' + err.message, true); }
+  };
+}
+</script>
+</body>
+</html>
