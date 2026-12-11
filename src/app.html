@@ -939,6 +939,7 @@ async function buildPdf(r) {
 
   y = Math.max(l2 + 80, 720);
   sigBlock(L, y, 225, done ? r.in_signatur : null, done ? fmtDT(r.in_at) : '', 'Datum, Unterschrift Kunde/Fahrer', 'FAHRZEUG - RÜCKNAHME');
+  if (done && r.in_schluessel && !r.in_signatur) { font(8, 'bold'); T('Schlüssel abgegeben,', L + 4, y - 40); font(8); T('Rückgabe ohne Mitarbeiter, ohne Unterschrift', L + 4, y - 30); }
   sigBlock(L + 245, y, W - 245, done ? r.in_sig_vermieter : null, done ? (r.in_mitarbeiter || '') : '', 'Unterschrift Vermieter', 'FAHRZEUG - RÜCKNAHME');
 
   // ---------- Anlage Fotos ----------
@@ -1380,7 +1381,8 @@ async function viewCheckin(id) {
       <label>Fahrzeug danach</label>${segHtml('fahrzeug_status', [['verfuegbar', 'wieder verfügbar'], ['werkstatt', 'in Werkstatt / gesperrt']], 'verfuegbar')}
     </div>
     <div class="card"><h2>Unterschriften Rücknahme</h2>
-      ${sigHtml('sigK', 'Unterschrift Kunde/Fahrer *')}
+      <label class="check" style="margin-bottom:14px"><input type="checkbox" id="schluessel"> Schlüssel abgegeben ohne Mitarbeiter (z.B. eingeworfen über Nacht), ohne Unterschrift des Kunden</label>
+      <div id="kundeSig">${sigHtml('sigK', 'Unterschrift Kunde/Fahrer *')}</div>
       <div class="row" style="margin-top:14px"><label>Mitarbeiter (Vermieter) *<input name="in_mitarbeiter" required value="${esc(localStorage.mitarbeiter || '')}"></label></div>
       ${sigHtml('sigV', 'Unterschrift Vermieter *')}
     </div>
@@ -1393,14 +1395,16 @@ async function viewCheckin(id) {
   const sigK = new SignaturePad($('#sigK')), sigV = new SignaturePad($('#sigV'));
   $$('[data-clear]').forEach((b) => b.onclick = () => (b.dataset.clear === 'sigK' ? sigK : sigV).clear());
   f.in_km.oninput = () => { $('#kmInfo').textContent = f.in_km.value ? `Gefahren: ${(Number(f.in_km.value) - (r.out_km || 0)).toLocaleString('de-DE')} km` : ''; };
+  $('#schluessel').onchange = () => $('#kundeSig').classList.toggle('hide', $('#schluessel').checked);
   f.in_at.onchange = () => { if (f.in_at.value) f.in_tage.value = kalendertage(r.start_at, f.in_at.value); };
   f.onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(f));
     if (s.in_tank == null) return toast('Tankinhalt auswählen', true);
     if (r.out_km != null && int(fd.in_km) < r.out_km) return toast(`Km-Stand kleiner als bei Ausgabe (${r.out_km})`, true);
-    const sk = sigK.get(), sv = sigV.get();
-    if (!sk) return toast('Unterschrift Kunde/Fahrer fehlt', true);
+    const ohne = $('#schluessel').checked;
+    const sk = ohne ? null : sigK.get(), sv = sigV.get();
+    if (!ohne && !sk) return toast('Unterschrift Kunde/Fahrer fehlt (oder „Schlüssel abgegeben ohne Mitarbeiter“ ankreuzen)', true);
     if (!sv) return toast('Unterschrift Vermieter fehlt', true);
     localStorage.mitarbeiter = fd.in_mitarbeiter;
     busy(true, 'Wird gespeichert...');
@@ -1411,7 +1415,7 @@ async function viewCheckin(id) {
         status: 'abgeschlossen', in_at: fromLocalInput(fd.in_at) || new Date().toISOString(), in_km: int(fd.in_km), in_tank: s.in_tank,
         in_liter: isNaN(liter) ? null : liter, in_tage: int(fd.in_tage), in_sauber_innen: s.in_sauber_innen, in_sauber_aussen: s.in_sauber_aussen,
         in_neue_schaeden: r.in_schaeden.some((d) => d.neu), in_bemerkung: fd.in_bemerkung, in_mitarbeiter: fd.in_mitarbeiter,
-        in_signatur: sk, in_sig_vermieter: sv,
+        in_signatur: sk, in_sig_vermieter: sv, in_schluessel: ohne || undefined,
       });
       if (!r.fahrer_name && (fd.fahrer_name || '').trim()) r.fahrer_name = fd.fahrer_name.trim();
       await DB.put('rentals', r);
@@ -1515,7 +1519,7 @@ async function viewRental(id) {
     ${done ? stat('Ausgabe-Vertrag per E-Mail', r.out_mail) + stat('Ausgabe-Vertrag in Cloud', r.out_cloud) : ''}
     ${phHtml(photos.filter((p) => p.phase === 'checkout'))}</div>
     ${done ? `<div class="card"><h2>Rücknahme (Check-In)</h2><div class="kv">
-      <div>Rückgabe</div><div>${fmtDT(r.in_at)} durch ${esc(r.in_mitarbeiter || '-')}</div>
+      <div>Rückgabe</div><div>${fmtDT(r.in_at)} durch ${esc(r.in_mitarbeiter || '-')}${r.in_schluessel ? ' <span class="badge res">Schlüssel abgegeben, ohne Unterschrift Kunde</span>' : ''}</div>
       <div>Km / Tank</div><div>${fmtKm(r.in_km) || '-'} / ${r.in_tank ?? '-'}/8 (gefahren ${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'} km)</div>
       <div>Tage / nachgetankt</div><div>${r.in_tage ?? '-'} / ${r.in_liter ? String(r.in_liter).replace('.', ',') + ' l' : 'nein'}</div>
       <div>Schäden</div><div>${(r.in_schaeden || []).length ? r.in_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text) + (d.neu ? ' <span class="badge bad">neu</span>' : '')).join('<br>') : 'keine'}</div>
