@@ -82,13 +82,17 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .hide { display:none !important; }
 .star { background:none; border:0; font-size:26px; line-height:1; cursor:pointer; color:#c3cad4; padding:2px 6px; vertical-align:middle; }
 .star.on { color:#e0a800; }
+.only-buero { display:none !important; } body.buero .only-buero { display:revert !important; } body.buero .no-buero { display:none !important; }
+#lb { position:fixed; inset:0; background:rgba(0,0,0,.88); z-index:60; display:flex; align-items:center; justify-content:center; padding:20px; cursor:zoom-out; }
+#lb[hidden] { display:none; } #lb img { max-width:100%; max-height:100%; object-fit:contain; background:#fff; }
+.ph img { cursor:zoom-in; }
 #ver { text-align:center; font-size:11px; color:#a0a8b4; padding:18px 0 24px; } #ver a { color:inherit; }
 @media (max-width:600px) { .kv { grid-template-columns:1fr; } main { padding:10px; } }
 </style>
 </head>
 <body>
 <header class="top">
-  <div class="brand">Fricke <span>Leihwagen</span></div>
+  <div class="brand">Fricke <span>Leihwagen</span><span class="only-buero"> · Büro</span></div>
   <nav>
     <a href="#/" data-nav="/">Übersicht</a>
     <a href="#/vorgaenge" data-nav="/vorgaenge">Vorgänge</a>
@@ -99,6 +103,7 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 <main id="app"></main>
 <footer id="ver">%%VERSION%%</footer>
 <div id="toast"></div>
+<div id="lb" hidden><img alt=""></div>
 <div id="busy" hidden><div class="spinner"></div><div id="busyText">Bitte warten...</div></div>
 <script>/*JSPDF*/</script>
 <script>
@@ -223,7 +228,38 @@ const Sync = {
     const files = Object.fromEntries(tree.tree.filter((t) => t.type === 'blob').map((t) => [t.path, t.sha]));
     return { branch, sha: ref.object.sha, date: commit.committer?.date || commit.author?.date, treeSha: commit.tree.sha, files };
   },
+  // Weicht der Datenstand in GitHub von dem dieses Geräts ab? Vergleich über daten.json, damit Vormerkungen vom Büro-PC keinen Konflikt auslösen
+  changed(rem, st) {
+    if (!rem.files['daten.json']) return false;
+    return st.datenSha ? rem.files['daten.json'] !== st.datenSha : rem.sha !== st.commit;
+  },
+  async getJson(c, rem, path) {
+    const b64 = (await Sync.req(c, 'GET', `/repos/${c.repo}/git/blobs/${rem.files[path]}`)).content.replace(/\s/g, '');
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))));
+  },
+  // Vormerkungen vom Büro-PC (vormerkungen.json) als normale Vormerkungen übernehmen
+  async importPending(list) {
+    const rs = await DB.all('rentals');
+    let n = 0;
+    DB.silent = true;
+    try {
+      for (const e of list) {
+        const { id, ...data } = e;
+        const ex = rs.find((r) => r.buero_id === id);
+        if (ex) {
+          if (ex.status === 'reserviert' && (e.geaendert || '') > (ex.buero_geaendert || '')) await DB.put('rentals', { ...ex, ...data, id: ex.id, status: 'reserviert', buero_id: id, buero_geaendert: e.geaendert });
+          continue;
+        }
+        const r = { ...data, status: 'reserviert', buero_id: id, buero_geaendert: e.geaendert };
+        r.customer_id = await upsertCustomer(r, data.customer_id);
+        await DB.put('rentals', r);
+        n++;
+      }
+    } finally { DB.silent = false; }
+    return n;
+  },
   markDirty() {
+    if (Buero.on) return;
     Sync.setState({ dirty: true }).catch(() => {});
     clearTimeout(Sync.timer);
     Sync.timer = setTimeout(() => Sync.up().catch(() => {}), 1500);
@@ -231,18 +267,25 @@ const Sync = {
   // Hochladen. force = GitHub-Stand überschreiben, auch wenn er abweicht
   async up(force = false) {
     const c = await Sync.cfg();
-    if (!c) return;
+    if (!c || Buero.on) return;
     if (Sync.busy) { Sync.again = true; return; }
     Sync.busy = true;
     try {
       const st = await Sync.state();
       const rem = await Sync.remote(c);
-      if (!force && rem.files['daten.json'] && rem.sha !== st.commit) {
+      const entries0 = [];
+      if (!force && Sync.changed(rem, st)) {
         Sync.conflict = { sha: rem.sha, date: rem.date };
         throw new Error('In GitHub liegt ein anderer Stand. Bitte auf der Übersicht entscheiden.');
       }
+      // Vormerkungen vom Büro-PC zuerst übernehmen, sie landen dann mit in dieser Sicherung
+      let pending = 0;
+      if (rem.files['vormerkungen.json']) {
+        pending = await Sync.importPending(await Sync.getJson(c, rem, 'vormerkungen.json'));
+        entries0.push({ path: 'vormerkungen.json', mode: '100644', type: 'blob', sha: null });
+      }
       const [vehicles, rentals, photos, settings, customers] = await Promise.all([DB.all('vehicles'), DB.all('rentals'), DB.all('photos'), DB.get('kv', 'settings'), DB.all('customers')]);
-      const entries = [], wanted = new Set();
+      const entries = entries0, wanted = new Set();
       const blob = async (path, base64) => {
         wanted.add(path);
         if (rem.files[path]) return;
@@ -254,7 +297,7 @@ const Sync = {
         const ext = p.data.startsWith('data:image/png') ? 'png' : 'jpg';
         const path = `fotos/${p.id}.${ext}`;
         await blob(path, p.data.split(',')[1]);
-        const { data, ...meta } = p;
+        const { data, gitsha, ...meta } = p;
         photoMeta.push({ ...meta, datei: path });
       }
       const rentalsOut = [];
@@ -287,15 +330,18 @@ const Sync = {
       const commit = await Sync.req(c, 'POST', `/repos/${c.repo}/git/commits`, {
         message: `Sicherung ${fmtDT(now)}: ${vehicles.length} Fahrzeuge, ${customers.length} Kunden, ${rentals.length} Vorgänge, ${photos.length} Fotos`, tree: tree.sha, parents: [rem.sha] });
       await Sync.req(c, 'PATCH', `/repos/${c.repo}/git/refs/heads/${rem.branch}`, { sha: commit.sha });
-      Sync.conflict = null;
-      await Sync.setState({ commit: commit.sha, at: now, dirty: false, error: null });
+      Sync.conflict = null; Sync.retries = 0;
+      await Sync.setState({ commit: commit.sha, datenSha: d.sha, at: now, dirty: false, error: null });
+      if (pending) { toast(`${pending} Vormerkung${pending > 1 ? 'en' : ''} vom Büro übernommen`); Sync.pendingImported = true; }
     } catch (e) {
-      await Sync.setState({ error: e.message, errorAt: new Date().toISOString() });
+      // Büro-PC hat gleichzeitig geschrieben: einfach nochmal
+      if (e.status === 422 && (Sync.retries = (Sync.retries || 0) + 1) <= 3) Sync.again = true;
+      else await Sync.setState({ dirty: true, error: e.message, errorAt: new Date().toISOString() });
       throw e;
     } finally {
       Sync.busy = false;
       if (Sync.again) { Sync.again = false; Sync.up().catch(() => {}); }
-      Sync.refreshBanner();
+      if (Sync.pendingImported) { Sync.pendingImported = false; const h = location.hash || '#/'; if (h === '#/' || h.startsWith('#/vorgaenge')) route(); } else Sync.refreshBanner();
     }
   },
   // Stand aus GitHub übernehmen (ersetzt alle Daten auf dem Tablet)
@@ -308,23 +354,32 @@ const Sync = {
       if (!rem.files[path]) throw new Error('Datei fehlt in GitHub: ' + path);
       return (await Sync.req(c, 'GET', `/repos/${c.repo}/git/blobs/${rem.files[path]}`)).content.replace(/\s/g, '');
     };
-    const getJson = async (path) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(await getBlob(path)), (ch) => ch.charCodeAt(0))));
-    const daten = await getJson('daten.json');
+    const daten = await Sync.getJson(c, rem, 'daten.json');
     if (daten.app !== 'fricke-leihwagen') throw new Error('daten.json ist keine Leihwagen-Sicherung');
-    if (daten.kunden_datei) daten.customers = await getJson(daten.kunden_datei);
+    if (daten.kunden_datei) daten.customers = await Sync.getJson(c, rem, daten.kunden_datei);
     const total = daten.photos.length + daten.rentals.length;
     let n = 0;
     const photos = [];
+    // Bilder, die schon auf diesem Gerät liegen (gleicher Git-Hash), nicht nochmal laden
     for (const p of daten.photos) {
-      busy(true, `Sicherung wird geladen... ${++n}/${total}`);
+      n++;
       const { datei, ...meta } = p;
-      photos.push({ ...meta, data: `data:image/${datei.endsWith('.png') ? 'png' : 'jpeg'};base64,` + await getBlob(datei) });
+      const sha = rem.files[datei], old = await DB.get('photos', p.id);
+      if (old && old.gitsha === sha) { photos.push({ ...meta, data: old.data, gitsha: sha }); continue; }
+      busy(true, `Sicherung wird geladen... ${n}/${total}`);
+      photos.push({ ...meta, data: `data:image/${datei.endsWith('.png') ? 'png' : 'jpeg'};base64,` + await getBlob(datei), gitsha: sha });
     }
     const rentals = [];
     for (const r of daten.rentals) {
-      busy(true, `Sicherung wird geladen... ${++n}/${total}`);
-      const x = { ...r };
-      for (const f of SIG_FIELDS) if (r[f] && r[f].datei) x[f] = { data: 'data:image/png;base64,' + await getBlob(r[f].datei), w: r[f].w, h: r[f].h };
+      n++;
+      const x = { ...r }, old = await DB.get('rentals', r.id);
+      for (const f of SIG_FIELDS) {
+        if (!r[f] || !r[f].datei) continue;
+        const sha = rem.files[r[f].datei];
+        if (old && old[f] && old[f].sha === sha) { x[f] = old[f]; continue; }
+        busy(true, `Sicherung wird geladen... ${n}/${total}`);
+        x[f] = { data: 'data:image/png;base64,' + await getBlob(r[f].datei), w: r[f].w, h: r[f].h, sha };
+      }
       rentals.push(x);
     }
     DB.silent = true;
@@ -338,13 +393,13 @@ const Sync = {
       });
     } finally { DB.silent = false; }
     Sync.conflict = null;
-    await Sync.setState({ commit: rem.sha, at: daten.erstellt, dirty: false, error: null });
+    await Sync.setState({ commit: rem.sha, datenSha: rem.files['daten.json'], at: daten.erstellt, dirty: false, error: null });
     return daten;
   },
   // Beim Start: leere App automatisch füllen, Abweichungen melden, offene Sicherung nachholen
   async check() {
     const c = await Sync.cfg();
-    if (!c || !navigator.onLine) return;
+    if (!c || !navigator.onLine || Buero.on) return;
     try {
       const [st, rem, vs, rs] = await Promise.all([Sync.state(), Sync.remote(c), DB.all('vehicles'), DB.all('rentals')]);
       if (rem.files['daten.json'] && !vs.length && !rs.length) {
@@ -353,13 +408,87 @@ const Sync = {
         route();
         return;
       }
-      if (rem.files['daten.json'] && rem.sha !== st.commit) { Sync.conflict = { sha: rem.sha, date: rem.date }; Sync.refreshBanner(); return; }
-      if (st.dirty || !rem.files['daten.json']) await Sync.up();
+      if (Sync.changed(rem, st)) { Sync.conflict = { sha: rem.sha, date: rem.date }; Sync.refreshBanner(); return; }
+      if (st.dirty || !rem.files['daten.json'] || rem.files['vormerkungen.json']) await Sync.up();
     } catch (e) { await Sync.setState({ error: e.message, errorAt: new Date().toISOString() }); Sync.refreshBanner(); }
   },
   refreshBanner() { if ((location.hash || '#/') === '#/' || location.hash === '') route(); },
 };
-window.addEventListener('online', () => Sync.check());
+// ================= Büro-PC: liest den Tablet-Stand aus GitHub, schreibt nur Vormerkungen =================
+// Vormerkungen vom PC liegen in vormerkungen.json. Das Tablet übernimmt sie bei der nächsten Sicherung und löscht die Datei.
+const Buero = {
+  get on() { return localStorage.modus === 'buero'; },
+  busy: false,
+  async info() { return (await DB.get('kv', 'buero')) || {}; },
+  async setInfo(x) { await DB.put('kv', { ...(await Buero.info()), ...x }, 'buero'); },
+  // Neuen Stand holen. Bilder werden nur geladen, wenn sie neu sind.
+  async refresh(show) {
+    const c = await Sync.cfg();
+    if (!c || Buero.busy) return;
+    Buero.busy = true;
+    let changed = false;
+    try {
+      const [st, rem] = await Promise.all([Sync.state(), Sync.remote(c)]);
+      if (rem.files['daten.json'] && rem.files['daten.json'] !== st.datenSha) {
+        const d = await Sync.down(rem);
+        await Buero.setInfo({ stand: d.erstellt });
+        changed = true;
+      }
+      const pSha = rem.files['vormerkungen.json'] || null;
+      if (changed || pSha !== (await Buero.info()).pendingSha) {
+        await Buero.applyPending(pSha ? await Sync.getJson(c, rem, 'vormerkungen.json') : []);
+        changed = true;
+      }
+      await Buero.setInfo({ pendingSha: pSha, geladen: new Date().toISOString(), error: null });
+    } catch (e) {
+      await Buero.setInfo({ error: e.message });
+      if (show) toast(e.message, true);
+      changed = true;
+    } finally { Buero.busy = false; busy(false); }
+    // Formular nicht unter den Fingern neu aufbauen
+    if ((changed || show) && !(location.hash || '').startsWith('#/checkout')) route();
+  },
+  // Offene Büro-Vormerkungen in die lokale Ansicht legen
+  async applyPending(list) {
+    await DB.tx(['rentals'], 'readwrite', (t) => {
+      const os = t.objectStore('rentals');
+      os.getAll().onsuccess = (ev) => {
+        ev.target.result.filter((r) => r.buero_pending).forEach((r) => os.delete(r.id));
+        list.forEach((e) => os.put({ ...e, status: 'reserviert', buero_pending: true }));
+      };
+    });
+  },
+  // Vormerkung speichern (entry) oder löschen (entry = null). neu = darf noch nicht in der Datei stehen
+  async write(id, entry, neu) {
+    const c = await Sync.cfg();
+    if (!c) throw new Error('GitHub ist noch nicht eingerichtet (Einstellungen)');
+    const path = 'vormerkungen.json';
+    for (let i = 0; i < 4; i++) {
+      const rem = await Sync.remote(c);
+      const list = rem.files[path] ? await Sync.getJson(c, rem, path) : [];
+      const idx = list.findIndex((x) => x.id === id);
+      if (idx < 0 && !neu) {
+        Buero.refresh();
+        throw new Error('Das Tablet hat diese Vormerkung schon übernommen. Ändern oder löschen geht jetzt nur noch am Tablet.');
+      }
+      if (entry) { if (idx >= 0) list[idx] = entry; else list.push(entry); } else list.splice(idx, 1);
+      const sha = list.length ? (await Sync.req(c, 'POST', `/repos/${c.repo}/git/blobs`, { content: JSON.stringify(list, null, 1), encoding: 'utf-8' })).sha : null;
+      if (!sha && !rem.files[path]) return;
+      const tree = await Sync.req(c, 'POST', `/repos/${c.repo}/git/trees`, { base_tree: rem.treeSha, tree: [{ path, mode: '100644', type: 'blob', sha }] });
+      const commit = await Sync.req(c, 'POST', `/repos/${c.repo}/git/commits`, { message: `Büro: Vormerkung ${id} ${entry ? 'gespeichert' : 'gelöscht'}`, tree: tree.sha, parents: [rem.sha] });
+      try { await Sync.req(c, 'PATCH', `/repos/${c.repo}/git/refs/heads/${rem.branch}`, { sha: commit.sha }); }
+      catch (e) { if (e.status === 422) continue; throw e; }
+      await Buero.applyPending(list);
+      await Buero.setInfo({ pendingSha: sha });
+      return;
+    }
+    throw new Error('GitHub war gerade beschäftigt. Bitte nochmal versuchen.');
+  },
+};
+window.addEventListener('online', () => (Buero.on ? Buero.refresh() : Sync.check()));
+// Tablet schaut regelmäßig nach Vormerkungen vom Büro, Büro-PC nach neuem Tablet-Stand
+setInterval(() => { if (document.visibilityState === 'visible') (Buero.on ? Buero.refresh() : Sync.check()); }, 3 * 60e3);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') (Buero.on ? Buero.refresh() : Sync.check()); });
 
 // ================= Hilfen =================
 const $ = (s, el = document) => el.querySelector(s);
@@ -879,9 +1008,18 @@ window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); })
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol === 'https:' && document.querySelector('link[rel=manifest]')) navigator.serviceWorker.register('sw.js').catch(() => {});
   try { await migrateCustomers(); } catch (e) { console.warn('Kundenübernahme', e); }
+  document.body.classList.toggle('buero', Buero.on);
+  if (Buero.on && !(await Sync.cfg())) location.hash = '#/einstellungen';
   route();
-  Sync.check();
+  if (Buero.on) Buero.refresh(); else Sync.check();
 })();
+// Fotos groß ansehen
+document.addEventListener('click', (e) => {
+  const img = e.target.closest('.ph img');
+  if (img) { $('#lb img').src = img.src; $('#lb').hidden = false; return; }
+  if (e.target.closest('#lb')) $('#lb').hidden = true;
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#lb').hidden = true; });
 
 // ================= Übersicht =================
 async function viewOverview() {
@@ -889,14 +1027,17 @@ async function viewOverview() {
   const now = Date.now(), endOfDay = new Date(); endOfDay.setHours(23, 59, 59, 999);
   const unsent = rs.filter((r) => r.status !== 'reserviert').filter((r) => (!r.out_mail || !r.out_cloud) || (r.status === 'abgeschlossen' && (!r.in_mail || !r.in_cloud)));
   const [gh, ss] = await Promise.all([Sync.cfg(), Sync.state()]);
+  const bi = Buero.on ? await Buero.info() : null;
   const lastBackup = gh && ss.at && (!st.letzte_sicherung || ss.at > st.letzte_sicherung) ? ss.at : st.letzte_sicherung;
   const backupAge = lastBackup ? (now - new Date(lastBackup)) / 864e5 : Infinity;
   app.innerHTML = `<h1>Leihfahrzeuge</h1>
-    ${Sync.conflict ? `<div class="warnbox"><b>In GitHub liegt ein anderer Datenstand</b> (vom ${fmtDT(Sync.conflict.date)}) als auf diesem Tablet${ss.dirty ? ', und hier gibt es noch nicht gesicherte Änderungen' : ''}.
+    ${Buero.on ? `<div class="status-line ${bi.error ? '' : 'ok'}" style="margin-bottom:16px">${gh ? `Stand vom Tablet: <b>${bi.stand ? fmtDT(bi.stand) : 'noch nicht geladen'}</b>${bi.geladen ? ` | zuletzt nachgesehen ${fmtDT(bi.geladen)}` : ''}${bi.error ? `<br>Fehler: ${esc(bi.error)}` : ''}` : 'GitHub ist noch nicht eingerichtet. <a href="#/einstellungen">Einstellungen</a>'}
+      <button class="btn sec small" id="bRef" style="margin-left:8px">Aktualisieren</button></div>`
+    : Sync.conflict ? `<div class="warnbox"><b>In GitHub liegt ein anderer Datenstand</b> (vom ${fmtDT(Sync.conflict.date)}) als auf diesem Tablet${ss.dirty ? ', und hier gibt es noch nicht gesicherte Änderungen' : ''}.
       <div class="actions"><button class="btn small" id="syDown">GitHub-Stand übernehmen</button><button class="btn sec small" id="syUp">Tablet-Stand hochladen (überschreibt GitHub)</button></div></div>`
       : gh && ss.error && ss.dirty ? `<div class="warnbox"><b>Automatische Sicherung fehlgeschlagen:</b> ${esc(ss.error)}<div class="actions"><button class="btn small" id="syRetry">Jetzt sichern</button></div></div>` : ''}
     ${unsent.length ? `<div class="warnbox"><b>${unsent.length} Vertrag/Verträge</b> noch nicht per Mail oder in die Cloud geschickt: ${unsent.map((r) => `<a href="#/vorgang/${r.id}">Vorgang ${r.id}</a>`).join(', ')}</div>` : ''}
-    ${rs.length && !gh && backupAge > 7 ? `<div class="warnbox">Letzte Datensicherung: ${lastBackup ? fmtDT(lastBackup) : 'noch nie'}. <a href="#/einstellungen">Jetzt sichern</a></div>` : ''}
+    ${rs.length && !gh && !Buero.on && backupAge > 7 ? `<div class="warnbox">Letzte Datensicherung: ${lastBackup ? fmtDT(lastBackup) : 'noch nie'}. <a href="#/einstellungen">Jetzt sichern</a></div>` : ''}
     ${!vs.length ? `<div class="card">Noch keine Fahrzeuge angelegt. <a href="#/einstellungen">Jetzt in den Einstellungen anlegen</a>.</div>` : ''}
     <div class="grid">${vs.filter((v) => v.aktiv !== false || v.rental).map((v) => {
       const r = v.rental;
@@ -908,16 +1049,18 @@ async function viewOverview() {
         ${r ? `<div class="mut">Mieter: <b style="color:#1b2430">${esc(r.kunde_firma || r.kunde_name)}</b>${r.fahrer_name ? `<br>Fahrer: ${esc(r.fahrer_name)}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}` : ''}
           <br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
         ${v.res.map((x) => { const due = new Date(x.start_at) < endOfDay; return `<div class="resv ${due ? 'due' : ''}"><span class="badge res">vorgemerkt</span> <a href="#/vorgang/${x.id}"><b>${esc(kundeLabel(x))}</b></a>${x.fahrer_name ? ', ' + esc(x.fahrer_name) : ''}
-          <br>${fmtDT(x.start_at)} bis ${x.geplant_bis ? fmtDT(x.geplant_bis) : 'offen'}${due && !r ? ` <a class="btn ok small" href="#/checkout/${v.id}?res=${x.id}">Ausgeben</a>` : ''}</div>`; }).join('')}
+          ${x.buero_pending ? ' <span class="mut">(noch nicht am Tablet)</span>' : ''}
+          <br>${fmtDT(x.start_at)} bis ${x.geplant_bis ? fmtDT(x.geplant_bis) : 'offen'}${due && !r ? ` <a class="btn ok small no-buero" href="#/checkout/${v.id}?res=${x.id}">Ausgeben</a>` : ''}</div>`; }).join('')}
         <div class="actions">
-          ${r ? `<a class="btn ok" href="#/checkin/${r.id}">Check-In (Rücknahme)</a><a class="btn sec" href="#/vorgang/${r.id}">Details</a>`
-            : v.status === 'verfuegbar' ? `<a class="btn" href="#/checkout/${v.id}">Check-Out (Ausgabe)</a>` : ''}
+          ${r ? `<a class="btn ok no-buero" href="#/checkin/${r.id}">Check-In (Rücknahme)</a><a class="btn sec" href="#/vorgang/${r.id}">Details</a>`
+            : v.status === 'verfuegbar' ? `<a class="btn no-buero" href="#/checkout/${v.id}">Check-Out (Ausgabe)</a>` : ''}
           <a class="btn sec" href="#/checkout/${v.id}?mode=vormerken">Vormerken</a>
         </div></div>`;
     }).join('')}</div>`;
   const run = async (fn, text) => { busy(true, text); try { await fn(); toast('Erledigt'); } catch (e) { toast(e.message, true); } busy(false); route(); };
   if ($('#syDown')) $('#syDown').onclick = () => confirm('Alle Daten auf diesem Tablet durch den Stand aus GitHub ersetzen?') && run(() => Sync.down(), 'Sicherung wird geladen...');
   if ($('#syUp')) $('#syUp').onclick = () => confirm('Den Stand in GitHub durch die Daten dieses Tablets ersetzen?') && run(() => Sync.up(true), 'Wird gesichert...');
+  if ($('#bRef')) $('#bRef').onclick = () => { busy(true, 'Wird geladen...'); Buero.refresh(true); };
   if ($('#syRetry')) $('#syRetry').onclick = () => run(() => Sync.up(), 'Wird gesichert...');
 }
 
@@ -926,10 +1069,10 @@ async function viewOverview() {
 async function viewCheckout(vehicleId, q = {}) {
   const [vs, st, customers, rentals] = await Promise.all([vehiclesWithRental(), getSettings(), DB.all('customers'), DB.all('rentals')]);
   const res = q.res ? await DB.get('rentals', Number(q.res)) : null;
-  if (q.res && (!res || res.status !== 'reserviert')) { location.hash = `#/vorgang/${q.res}`; return; }
+  if (q.res && (!res || res.status !== 'reserviert' || (Buero.on && !res.buero_pending))) { location.hash = `#/vorgang/${q.res}`; return; }
   let v = vs.find((x) => x.id === vehicleId);
   if (!v) throw new Error('Fahrzeug nicht gefunden');
-  const s = { mode: q.mode === 'vormerken' || v.rental ? 'vormerken' : 'ausgabe', out_tank: null, out_sauber_innen: 'sauber', out_sauber_aussen: 'sauber' };
+  const s = { mode: q.mode === 'vormerken' || v.rental || Buero.on ? 'vormerken' : 'ausgabe', out_tank: null, out_sauber_innen: 'sauber', out_sauber_aussen: 'sauber' };
   let customerId = res?.customer_id || (q.kunde ? Number(q.kunde) : null);
   const existing = res ? await DB.photosOf(res.id) : [];
   const fuehrerschein = existing.filter((p) => p.art === 'fuehrerschein'), ausweis = existing.filter((p) => p.art === 'ausweis');
@@ -943,8 +1086,8 @@ async function viewCheckout(vehicleId, q = {}) {
   app.innerHTML = `<h1 id="title"></h1>
   <form id="f" autocomplete="off" novalidate>
     <div class="card">
-      ${segHtml('mode', [['ausgabe', 'Jetzt ausgeben (mit Unterschrift)'], ['vormerken', 'Nur vormerken (ohne Unterschrift)']], s.mode)}
-      <div class="row" style="margin-top:14px"><label>Fahrzeug<select name="vehicle_id">${vehOpts}</select></label></div>
+      <div class="no-buero" style="margin-bottom:14px">${segHtml('mode', [['ausgabe', 'Jetzt ausgeben (mit Unterschrift)'], ['vormerken', 'Nur vormerken (ohne Unterschrift)']], s.mode)}</div>
+      <div class="row"><label>Fahrzeug<select name="vehicle_id">${vehOpts}</select></label></div>
       ${res ? `<p class="mut" style="margin:0">Vormerkung Nr. ${res.id} vom ${fmtDT(res.created_at)}</p>` : ''}
     </div>
     <div class="card"><h2>Kunde / Mieter</h2>
@@ -963,8 +1106,9 @@ async function viewCheckout(vehicleId, q = {}) {
       <div class="row">${inp('fahrer_strasse', 'Straße & Hausnummer')}${inp('fahrer_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('fahrer_ort', 'Ort')}</div>
       <div class="row">${inp('fuehrerschein_nr', 'Führerschein-Nr.')}${inp('fuehrerschein_klasse', 'Führerscheinklasse', 'text', 'placeholder="z.B. B, C, CE"')}${inp('fuehrerschein_datum', 'ausgestellt am', 'date')}</div>
       <div class="row">${inp('ausweis_nr', 'Ausweis-Nr.')}</div>
-      <label>Führerschein (Vorder- und Rückseite)</label><div class="photos" id="phFs"></div>
-      <label style="margin-top:12px">Personalausweis (Vorder- und Rückseite, nur mit Zustimmung)</label><div class="photos" id="phAw"></div>
+      <div class="no-buero"><label>Führerschein (Vorder- und Rückseite)</label><div class="photos" id="phFs"></div>
+      <label style="margin-top:12px">Personalausweis (Vorder- und Rückseite, nur mit Zustimmung)</label><div class="photos" id="phAw"></div></div>
+      <p class="mut only-buero">Fotos von Führerschein und Ausweis werden bei der Ausgabe am Tablet gemacht.</p>
     </div>
     <div class="card"><h2>Mietzeitraum</h2>
       <div class="row"><label><span id="lStart">Ausgabe</span><input name="start_at" type="datetime-local"></label>
@@ -1091,6 +1235,17 @@ async function viewCheckout(vehicleId, q = {}) {
 
     if (s.mode === 'vormerken') {
       if (ov.length && !confirm('Der Zeitraum überschneidet sich mit einer anderen Vormerkung oder Vermietung dieses Fahrzeugs. Trotzdem speichern?')) return;
+      if (Buero.on) {
+        busy(true, 'Wird an GitHub gesendet...');
+        try {
+          const { buero_pending, status, ...rest } = base;
+          const e = { ...rest, id: res?.id || Date.now(), customer_id: customerId || null, geaendert: new Date().toISOString() };
+          await Buero.write(e.id, e, !res);
+          busy(false); toast('Vormerkung gespeichert. Das Tablet übernimmt sie bei der nächsten Verbindung.');
+          location.hash = `#/vorgang/${e.id}`;
+        } catch (err) { busy(false); toast(err.message, true); }
+        return;
+      }
       busy(true, 'Wird gespeichert...');
       try {
         base.customer_id = await upsertCustomer(base, customerId);
@@ -1139,6 +1294,7 @@ async function viewCheckout(vehicleId, q = {}) {
 
 // ================= Check-In =================
 async function viewCheckin(id) {
+  if (Buero.on) { location.hash = `#/vorgang/${id}`; return; }
   const r = await DB.get('rentals', id);
   if (!r) throw new Error('Vorgang nicht gefunden');
   if (r.status !== 'offen') { location.hash = `#/vorgang/${id}`; return; }
@@ -1225,10 +1381,11 @@ async function viewRentals() {
   app.innerHTML = `<h1>Vorgänge</h1><div class="card"><div class="row">
     <label>Suche<input id="q" placeholder="Kunde, Fahrer, Kennzeichen, Auftrag"></label>
     <label>Status<select id="st"><option value="">alle</option><option value="reserviert">vorgemerkt</option><option value="offen">offen (vermietet)</option><option value="abgeschlossen">abgeschlossen</option></select></label>
-  </div><div id="list"></div></div>`;
+  </div><div class="actions" style="margin:0 0 12px"><button class="btn sec small" id="csv">Liste als Excel-Datei (CSV) speichern</button></div><div id="list"></div></div>`;
+  let cur = [];
   const draw = () => {
     const q = $('#q').value.trim().toLowerCase(), stv = $('#st').value;
-    const list = rs.filter((r) => (!stv || r.status === stv) && (!q || [r.kunde_firma, r.kunde_name, r.fahrer_name, vmap[r.vehicle_id]?.kennzeichen, r.auftrag_nr].some((x) => (x || '').toLowerCase().includes(q))))
+    const list = cur = rs.filter((r) => (!stv || r.status === stv) && (!q || [r.kunde_firma, r.kunde_name, r.fahrer_name, vmap[r.vehicle_id]?.kennzeichen, r.auftrag_nr].some((x) => (x || '').toLowerCase().includes(q))))
       .sort((a, b) => b.id - a.id);
     const ok = (r) => { if (r.status === 'reserviert') return '-'; const p = r.status === 'offen' ? 'out_' : 'in_'; return `${r[p + 'mail'] ? '✔' : '<span style="color:var(--bad)">✖</span>'} / ${r[p + 'cloud'] ? '✔' : '<span style="color:var(--bad)">✖</span>'}`; };
     $('#list').innerHTML = list.length ? `<table><tr><th>Nr.</th><th>Fahrzeug</th><th>Mieter / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Km</th><th>Mail/Cloud</th></tr>
@@ -1241,7 +1398,23 @@ async function viewRentals() {
     $$('#list tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/vorgang/${tr.dataset.id}`));
   };
   $('#q').oninput = draw; $('#st').onchange = draw;
+  $('#csv').onclick = () => download(rentalsCsv(cur, vmap), `Leihwagen-Vorgaenge_${new Date().toISOString().slice(0, 10)}.csv`);
   draw();
+}
+// CSV für Excel: Semikolon, UTF-8 mit BOM, deutsche Zahlen
+function rentalsCsv(list, vmap) {
+  const ST = { reserviert: 'vorgemerkt', offen: 'vermietet', abgeschlossen: 'abgeschlossen' };
+  const cols = [['Nr.', (r) => r.id], ['Status', (r) => ST[r.status] || r.status], ['Kennzeichen', (r) => vmap[r.vehicle_id]?.kennzeichen],
+    ['Fahrzeug', (r) => [vmap[r.vehicle_id]?.marke, vmap[r.vehicle_id]?.modell].filter(Boolean).join(' ')],
+    ['Firma', (r) => r.kunde_firma], ['Name', (r) => r.kunde_name], ['Kunden-Nr.', (r) => r.kunde_nr], ['Fahrer', (r) => r.fahrer_name],
+    ['Auftrags-Nr.', (r) => r.auftrag_nr], ['Zweck', (r) => r.zweck], ['Kundenfahrzeug', (r) => r.kunde_fahrzeug],
+    ['Ausgabe', (r) => fmtDT(r.start_at)], ['Vereinbart bis', (r) => fmtDT(r.geplant_bis)], ['Rückgabe', (r) => fmtDT(r.in_at)],
+    ['Km Ausgabe', (r) => r.out_km], ['Km Rückgabe', (r) => r.in_km], ['Gefahren km', (r) => (r.in_km != null && r.out_km != null ? r.in_km - r.out_km : '')],
+    ['Tank Ausgabe (/8)', (r) => r.out_tank], ['Tank Rückgabe (/8)', (r) => r.in_tank], ['Tage', (r) => r.in_tage],
+    ['Neue Schäden', (r) => (r.in_neue_schaeden ? 'ja' : '')], ['Mitarbeiter Ausgabe', (r) => r.out_mitarbeiter], ['Mitarbeiter Rückgabe', (r) => r.in_mitarbeiter]];
+  const cell = (v) => { const t = String(v ?? ''); return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const rows = [cols.map((c) => c[0]), ...list.map((r) => cols.map((c) => c[1](r)))];
+  return new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
 }
 
 async function viewRental(id) {
@@ -1256,16 +1429,16 @@ async function viewRental(id) {
   const stat = (label, val) => `<div class="status-line ${val ? 'ok' : ''}">${label}: ${val ? 'erledigt am ' + fmtDT(val) : '<b>noch offen</b>'}</div>`;
   app.innerHTML = `<h1>Vorgang ${r.id} <span class="plate">${esc(v.kennzeichen)}</span>
       <span class="badge ${!done ? (overdue ? 'overdue' : 'vermietet') : ''}">${!done ? (overdue ? 'überfällig' : 'vermietet') : 'abgeschlossen'}</span></h1>
-    <div class="card"><h2>${done ? 'Rücknahme-Vertrag' : 'Ausgabe-Vertrag'} senden</h2>
+    <div class="card"><h2>${done ? 'Rücknahme-Vertrag' : 'Ausgabe-Vertrag'}${Buero.on ? '' : ' senden'}</h2>
       <div class="send">
-        <button class="btn" data-share="mail">Per E-Mail senden</button>
-        <button class="btn" data-share="cloud">In Fricke-Cloud ablegen</button>
+        <button class="btn no-buero" data-share="mail">Per E-Mail senden</button>
+        <button class="btn no-buero" data-share="cloud">In Fricke-Cloud ablegen</button>
         <button class="btn sec" data-share="pdf">PDF ansehen / speichern</button>
       </div>
-      <p class="mut">E-Mail: Mail-App im Teilen-Menü wählen. Die Empfängeradresse ${st.empfaenger_email ? `<b>${esc(st.empfaenger_email)}</b> wird in die Zwischenablage kopiert und muss im Feld „An“ eingefügt werden` : '<b>ist noch nicht in den Einstellungen hinterlegt</b>'}.<br>
+      <p class="mut no-buero">E-Mail: Mail-App im Teilen-Menü wählen. Die Empfängeradresse ${st.empfaenger_email ? `<b>${esc(st.empfaenger_email)}</b> wird in die Zwischenablage kopiert und muss im Feld „An“ eingefügt werden` : '<b>ist noch nicht in den Einstellungen hinterlegt</b>'}.<br>
       Cloud: PDF wird gespeichert und die Fricke-Cloud geöffnet. Dort „Hochladen“ tippen und die Datei aus „Downloads“ wählen.${st.cloud_link ? '' : ' <b>Cloud-Link fehlt noch in den Einstellungen.</b>'}</p>
       ${stat('E-Mail', r[P + 'mail'])}${stat('Cloud', r[P + 'cloud'])}
-      <div class="actions">${!r[P + 'mail'] ? '<button class="btn sec small" data-mark="mail">E-Mail als erledigt markieren</button>' : ''}${!r[P + 'cloud'] ? '<button class="btn sec small" data-mark="cloud">Cloud als erledigt markieren</button>' : ''}
+      <div class="actions no-buero">${!r[P + 'mail'] ? '<button class="btn sec small" data-mark="mail">E-Mail als erledigt markieren</button>' : ''}${!r[P + 'cloud'] ? '<button class="btn sec small" data-mark="cloud">Cloud als erledigt markieren</button>' : ''}
       ${!done ? `<a class="btn ok small" href="#/checkin/${r.id}">Check-In (Rücknahme)</a>` : ''}</div>
     </div>
     <div class="card"><h2>Mieter & Fahrer</h2><div class="kv">
@@ -1279,7 +1452,7 @@ async function viewRental(id) {
     </div></div>
     <div class="card"><h2>Ausgabe (Check-Out)</h2><div class="kv">
       <div>Ausgabe</div><div>${fmtDT(r.start_at)} durch ${esc(r.out_mitarbeiter || '-')}</div>
-      <div>Vereinbart bis</div><div>${!done ? `<input type="datetime-local" id="bis" value="${r.geplant_bis ? toLocalInput(r.geplant_bis) : ''}" style="max-width:260px"> <button class="btn small" id="saveBis">Verlängern / ändern</button>` : fmtDT(r.geplant_bis) || '-'}</div>
+      <div>Vereinbart bis</div><div>${!done && !Buero.on ? `<input type="datetime-local" id="bis" value="${r.geplant_bis ? toLocalInput(r.geplant_bis) : ''}" style="max-width:260px"> <button class="btn small" id="saveBis">Verlängern / ändern</button>` : fmtDT(r.geplant_bis) || '-'}</div>
       <div>Km / Tank</div><div>${fmtKm(r.out_km) || '-'} / ${r.out_tank ?? '-'}/8</div>
       <div>Schäden</div><div>${(r.out_schaeden || []).length ? r.out_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text)).join('<br>') : 'keine'}</div>
     </div>
@@ -1291,7 +1464,7 @@ async function viewRental(id) {
       <div>Tage / nachgetankt</div><div>${r.in_tage ?? '-'} / ${r.in_liter ? String(r.in_liter).replace('.', ',') + ' l' : 'nein'}</div>
       <div>Schäden</div><div>${(r.in_schaeden || []).length ? r.in_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text) + (d.neu ? ' <span class="badge bad">neu</span>' : '')).join('<br>') : 'keine'}</div>
     </div>${phHtml(photos.filter((p) => p.phase === 'checkin'))}</div>` : ''}
-    <div class="actions"><button class="btn bad small" id="delR">Vorgang löschen</button></div>`;
+    <div class="actions no-buero"><button class="btn bad small" id="delR">Vorgang löschen</button></div>`;
   $$('[data-share]').forEach((b) => b.onclick = () => shareContract(r, b.dataset.share));
   $$('[data-mark]').forEach((b) => b.onclick = async () => { r[P + b.dataset.mark] = new Date().toISOString(); await DB.put('rentals', r); route(); });
   if ($('#saveBis')) $('#saveBis').onclick = async () => { r.geplant_bis = fromLocalInput($('#bis').value); await DB.put('rentals', r); toast('Gespeichert'); };
@@ -1317,15 +1490,23 @@ async function viewReservation(r, v, photos) {
       <div>Führerschein</div><div>${esc([r.fuehrerschein_nr, r.fuehrerschein_klasse].filter(Boolean).join(', ') || '-')}</div>
       <div>Auftrag / Zweck</div><div>${esc([r.auftrag_nr, r.zweck].filter(Boolean).join(' / ') || '-')}</div>
       <div>Bemerkung</div><div>${esc(r.out_bemerkung || '-')}</div>
-      <div>Angelegt</div><div>${fmtDT(r.created_at)}</div>
+      <div>Angelegt</div><div>${fmtDT(r.created_at)}${r.buero_pending || r.buero_id ? ' im Büro' : ''}</div>
     </div>
     ${photos.length ? `<div class="photos">${photos.map((p) => `<div class="ph"><img src="${p.data}" loading="lazy"><div class="cap">${esc(ART[p.art] || p.art)}</div></div>`).join('')}</div>` : ''}
     ${busyV ? `<div class="warnbox" style="margin-top:12px">Das Fahrzeug ist noch vermietet (<a href="#/vorgang/${busyV.id}">Vorgang ${busyV.id}</a>). Ausgabe erst nach dem Check-In oder mit anderem Fahrzeug über „Bearbeiten“.</div>` : ''}
-    <div class="actions">${busyV ? '' : `<a class="btn ok" href="#/checkout/${r.vehicle_id}?res=${r.id}">Jetzt ausgeben (Check-Out)</a>`}
+    ${Buero.on && r.buero_pending ? '<div class="status-line" style="margin-top:12px">Noch nicht am Tablet. Das Tablet übernimmt sie bei der nächsten Verbindung.</div>' : ''}
+    ${Buero.on && !r.buero_pending ? '<p class="mut" style="margin-top:12px">Liegt schon auf dem Tablet. Ändern, löschen und ausgeben nur am Tablet.</p>'
+    : `<div class="actions">${busyV ? '' : `<a class="btn ok no-buero" href="#/checkout/${r.vehicle_id}?res=${r.id}">Jetzt ausgeben (Check-Out)</a>`}
       <a class="btn sec" href="#/checkout/${r.vehicle_id}?res=${r.id}&mode=vormerken">Bearbeiten</a>
-      <button class="btn bad small" id="delR">Vormerkung löschen</button></div></div>`;
+      <button class="btn bad small" id="delR">Vormerkung löschen</button></div>`}</div>`;
+  if (!$('#delR')) return;
   $('#delR').onclick = async () => {
     if (!confirm(`Vormerkung ${r.id} löschen?`)) return;
+    if (Buero.on) {
+      busy(true, 'Wird an GitHub gesendet...');
+      try { await Buero.write(r.id, null); busy(false); toast('Vormerkung gelöscht'); location.hash = '#/'; } catch (err) { busy(false); toast(err.message, true); }
+      return;
+    }
     await DB.tx(['rentals', 'photos'], 'readwrite', (t) => { t.objectStore('rentals').delete(r.id); photos.forEach((p) => t.objectStore('photos').delete(p.id)); });
     toast('Vormerkung gelöscht'); location.hash = '#/';
   };
@@ -1401,7 +1582,7 @@ async function viewCustomers() {
       <label>Suche<input id="q" placeholder="Firma, Name, Kunden-Nr., Ort, PLZ oder Fahrer" value="${esc(sessionStorage.kq || '')}"></label>
     </div>
     <label class="check" style="margin-bottom:12px"><input type="checkbox" id="onlyFav" ${sessionStorage.kfav === '1' ? 'checked' : ''}> nur Favoriten ★</label>
-    <div class="actions" style="margin:0 0 12px"><a class="btn" href="#/kunde/neu">+ Kunde anlegen</a>
+    <div class="actions no-buero" style="margin:0 0 12px"><a class="btn" href="#/kunde/neu">+ Kunde anlegen</a>
       <button class="btn sec" id="imp">Kundenstamm importieren (CSV)</button><input type="file" id="impF" accept=".csv,text/csv,text/plain" hidden></div>
     <div id="list"></div></div>`;
   const draw = () => {
@@ -1420,6 +1601,7 @@ async function viewCustomers() {
     $$('#list tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/kunde/${tr.dataset.id}`));
     $$('#list [data-fav]').forEach((b) => b.onclick = async (e) => {
       e.stopPropagation();
+      if (Buero.on) return;
       const c = cs.find((x) => x.id === Number(b.dataset.fav));
       if (c.favorit) delete c.favorit; else c.favorit = true;
       await DB.put('customers', c); draw();
@@ -1445,6 +1627,7 @@ async function viewCustomers() {
 }
 
 async function viewCustomer(id) {
+  if (Buero.on && !id) { location.hash = '#/kunden'; return; }
   const [cs, rs, vs] = await Promise.all([DB.all('customers'), DB.all('rentals'), vehiclesWithRental()]);
   const c = id ? cs.find((x) => x.id === id) : { fahrer: [] };
   if (!c) throw new Error('Kunde nicht gefunden');
@@ -1455,7 +1638,7 @@ async function viewCustomer(id) {
   const STAT = { reserviert: ['res', 'vorgemerkt'], offen: ['vermietet', 'vermietet'], abgeschlossen: ['', 'abgeschlossen'] };
   app.innerHTML = `<h1>${id ? `<button type="button" class="star ${c.favorit ? 'on' : ''}" id="favBtn" title="Favorit">${c.favorit ? '★' : '☆'}</button> ` + esc(kundeLabel(c)) : 'Neuer Kunde'}</h1>
     ${c.gesperrt ? '<div class="warnbox">Im Kundenstamm ist für diesen Kunden „Auftragsanlage sperren“ gesetzt.</div>' : ''}
-    <form id="f" autocomplete="off" novalidate>
+    <form id="f" autocomplete="off" novalidate><fieldset ${Buero.on ? 'disabled' : ''} style="border:0;padding:0;margin:0;min-width:0">
     <div class="card"><h2>Kundendaten</h2>
       <div class="row">${inp('kunde_firma', 'Firma')}${inp('kunde_name', 'Name / Ansprechpartner')}${inp('kunde_nr', 'Kunden-Nr.')}</div>
       <div class="row">${inp('kunde_strasse', 'Straße & Hausnummer')}${inp('kunde_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('kunde_ort', 'Ort')}</div>
@@ -1465,11 +1648,11 @@ async function viewCustomer(id) {
     </div>
     <div class="card"><h2>Fahrer</h2><div id="drv"></div>
       <button type="button" class="btn sec small" id="addD">+ Fahrer hinzufügen</button></div>
-    <div class="actions"><button class="btn ok">Speichern</button>${id ? '<button type="button" class="btn bad small" id="delC">Kunde löschen</button>' : ''}</div>
-    </form>
+    <div class="actions no-buero"><button class="btn ok">Speichern</button>${id ? '<button type="button" class="btn bad small" id="delC">Kunde löschen</button>' : ''}</div>
+    </fieldset></form>
     ${id ? `<div class="card" style="margin-top:16px"><h2>Fahrzeug für diesen Kunden</h2>
       <div class="row"><label>Fahrzeug<select id="veh">${vs.filter((v) => v.aktiv !== false).map((v) => `<option value="${v.id}">${esc(v.kennzeichen)} ${esc([v.marke, v.modell].filter(Boolean).join(' '))}${v.rental ? ' (vermietet)' : v.status === 'werkstatt' ? ' (Werkstatt)' : ''}</option>`).join('')}</select></label></div>
-      <div class="actions"><button class="btn" id="goRes">Vormerken</button><button class="btn ok" id="goOut">Jetzt ausgeben (Check-Out)</button></div></div>
+      <div class="actions"><button class="btn" id="goRes">Vormerken</button><button class="btn ok no-buero" id="goOut">Jetzt ausgeben (Check-Out)</button></div></div>
     <div class="card"><h2>Vorgänge</h2>${mine.length ? `<table><tr><th>Nr.</th><th>Fahrzeug</th><th>Fahrer</th><th>Zeitraum</th><th>Status</th></tr>
       ${mine.map((r) => `<tr class="click" data-r="${r.id}"><td>${r.id}</td><td><b>${esc(vmap[r.vehicle_id]?.kennzeichen || '-')}</b></td><td>${esc(r.fahrer_name || '')}</td>
         <td>${fmtDT(r.start_at)}<br><span class="mut">bis ${fmtDT(r.status === 'abgeschlossen' ? r.in_at : r.geplant_bis) || 'offen'}</span></td>
@@ -1477,6 +1660,7 @@ async function viewCustomer(id) {
 
   const f = $('#f');
   if ($('#favBtn')) $('#favBtn').onclick = async () => {
+    if (Buero.on) return;
     if (c.favorit) delete c.favorit; else c.favorit = true;
     await DB.put('customers', { ...(await DB.get('customers', id)), favorit: c.favorit || undefined });
     $('#favBtn').classList.toggle('on', !!c.favorit); $('#favBtn').textContent = c.favorit ? '★' : '☆';
@@ -1519,14 +1703,51 @@ async function viewCustomer(id) {
     if (!confirm(`Kunde „${kundeLabel(c)}“ löschen?${mine.length ? `\n\nDie ${mine.length} Vorgänge bleiben mit ihren Kundendaten erhalten.` : ''}`)) return;
     await DB.del('customers', id); toast('Kunde gelöscht'); location.hash = '#/kunden';
   };
-  const go = async (mode) => { const nid = await save(); if (nid == null) return; location.hash = `#/checkout/${$('#veh').value}?kunde=${nid}${mode ? '&mode=' + mode : ''}`; };
+  const go = async (mode) => { const nid = Buero.on ? id : await save(); if (nid == null) return; location.hash = `#/checkout/${$('#veh').value}?kunde=${nid}${mode ? '&mode=' + mode : ''}`; };
   $('#goRes').onclick = () => go('vormerken');
   $('#goOut').onclick = () => go('');
   $$('[data-r]').forEach((tr) => tr.onclick = () => (location.hash = `#/vorgang/${tr.dataset.r}`));
 }
 
 // ================= Einstellungen =================
+async function viewSettingsBuero() {
+  const [vs, bi] = await Promise.all([vehiclesWithRental(), Buero.info()]);
+  const ghc = (await DB.get('kv', 'github')) || {};
+  app.innerHTML = `<h1>Einstellungen <span class="mut" style="font-size:16px">Büro-PC</span></h1>
+    <form class="card" id="ghf"><h2>Verbindung zum Tablet (GitHub)</h2>
+      <p class="mut">Dieser PC liest den Datenstand, den das Tablet nach GitHub sichert. Hier angelegte Vormerkungen übernimmt das Tablet bei der nächsten Verbindung.
+      Repository und Token wie am Tablet eintragen. Sie werden nur in diesem Browser gespeichert.</p>
+      <div class="row"><label>Repository (privat)<input name="repo" value="${esc(ghc.repo || '')}" placeholder="frickehb/leihwagen-daten" autocomplete="off"></label>
+      <label>Token<input name="token" type="password" value="${esc(ghc.token || '')}" placeholder="github_pat_..." autocomplete="off"></label></div>
+      ${ghc.repo ? `<div class="status-line ${bi.error ? '' : bi.stand ? 'ok' : ''}">Stand vom Tablet: ${bi.stand ? fmtDT(bi.stand) : 'noch nicht geladen'}${bi.geladen ? ` | zuletzt nachgesehen ${fmtDT(bi.geladen)}` : ''}${bi.error ? `<br>Fehler: ${esc(bi.error)}` : ''}</div>` : ''}
+      <div class="actions"><button class="btn">Speichern und laden</button></div>
+    </form>
+    <div class="card"><h2>Leihfahrzeuge</h2>
+      <table><tr><th>Kennzeichen</th><th>Fahrzeug</th><th>Km</th><th>Status</th></tr>
+      ${vs.map((v) => `<tr><td><b>${esc(v.kennzeichen)}</b>${v.aktiv === false ? ' <span class="mut">(inaktiv)</span>' : ''}</td><td>${esc([v.marke, v.modell].filter(Boolean).join(' '))}<br><span class="mut">${esc(v.kraftstoff || '')}</span></td>
+        <td>${fmtKm(v.km_stand)}</td><td>${STATUS[v.status] || v.status}</td></tr>`).join('')}</table>
+      <p class="mut">Fahrzeuge werden am Tablet gepflegt.</p>
+    </div>
+    <div class="card"><h2>Gerät</h2>
+      <p class="mut">Dieses Gerät ist als <b>Büro-PC</b> eingerichtet: ansehen, PDFs herunterladen, vormerken. Es sichert selbst nichts.</p>
+      <div class="actions"><button class="btn sec" id="toTablet">Zurück auf Tablet-Modus</button></div>
+    </div>`;
+  $('#ghf').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    await DB.put('kv', { repo: fd.repo.trim(), token: fd.token.trim() }, 'github');
+    if (!fd.repo.trim() || !fd.token.trim()) return toast('Repository und Token eintragen', true);
+    busy(true, 'Daten werden geladen...');
+    await Buero.refresh(true);
+    if (!(await Buero.info()).error) toast('Verbindung OK, Daten geladen');
+  };
+  $('#toTablet').onclick = () => {
+    if (!confirm('Nur auf dem Tablet benutzen!\n\nIm Tablet-Modus sichert dieses Gerät seine Daten nach GitHub. Arbeiten zwei Geräte im Tablet-Modus, überschreiben sie sich gegenseitig.\n\nWirklich umstellen?')) return;
+    localStorage.modus = 'tablet'; location.reload();
+  };
+}
 async function viewSettings() {
+  if (Buero.on) return viewSettingsBuero();
   const [vs, st, ss] = await Promise.all([vehiclesWithRental(), getSettings(), Sync.state()]);
   const ghc = (await DB.get('kv', 'github')) || {};
   let usage = '';
@@ -1561,6 +1782,10 @@ async function viewSettings() {
       <div class="actions"><button class="btn">Speichern und testen</button>
       ${ghc.repo ? '<button type="button" class="btn sec" id="ghUp">Jetzt sichern</button><button type="button" class="btn sec" id="ghDown">Aus GitHub wiederherstellen</button>' : ''}</div>
     </form>
+    <div class="card"><h2>Gerät</h2>
+      <p class="mut">Dieses Gerät ist das <b>Tablet (Hauptgerät)</b>. Auf einem PC im Büro kann die App als Büro-Ansicht laufen: Daten ansehen, PDFs herunterladen, Vormerkungen anlegen. Dafür muss hier die GitHub-Sicherung laufen.</p>
+      <div class="actions"><button class="btn sec" id="toBuero">Dieses Gerät als Büro-PC einrichten</button></div>
+    </div>
     <div class="card"><h2>Datensicherung als Datei</h2>
       <p class="mut">Zusätzlich oder ohne GitHub: Sicherung als Datei speichern und in der Cloud ablegen.</p>
       <div class="status-line ${st.letzte_sicherung ? 'ok' : ''}">Letzte Sicherung: ${st.letzte_sicherung ? fmtDT(st.letzte_sicherung) : '<b>noch nie</b>'}</div>
@@ -1627,7 +1852,7 @@ async function viewSettings() {
         busy(true, 'Sicherung wird geladen...');
         const d = await Sync.down(rem);
         toast(`Verbindung OK. Sicherung vom ${fmtDT(d.erstellt)} übernommen.`);
-      } else if (rem.files['daten.json'] && rem.sha !== st0.commit) {
+      } else if (Sync.changed(rem, st0)) {
         Sync.conflict = { sha: rem.sha, date: rem.date };
         toast('Verbindung OK. In GitHub liegt schon ein Datenstand, bitte auf der Übersicht entscheiden.');
       } else {
@@ -1650,6 +1875,11 @@ async function viewSettings() {
     busy(false); viewSettings();
   };
 
+  $('#toBuero').onclick = () => {
+    if (ss.dirty && ghc.repo && !confirm('Auf diesem Gerät gibt es noch nicht gesicherte Änderungen. Als Büro-PC gehen sie verloren. Trotzdem weiter?')) return;
+    if (!confirm('NICHT auf dem Tablet machen!\n\nAls Büro-PC übernimmt dieses Gerät den Datenstand vom Tablet aus GitHub und sichert selbst nichts mehr. Nur Vormerkungen werden an das Tablet geschickt.\n\nWeiter?')) return;
+    localStorage.modus = 'buero'; location.hash = '#/einstellungen'; location.reload();
+  };
   $('#bkExp').onclick = async () => {
     busy(true, 'Sicherung wird erstellt...');
     const data = { app: 'fricke-leihwagen', version: 1, erstellt: new Date().toISOString(),

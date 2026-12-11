@@ -6,3 +6,4 @@
 - Öffentliches Repository: keine Kundendaten, Passwörter, Cloud-Links oder E-Mail-Adressen in den Code.
 - Daten liegen in IndexedDB `fricke-leihwagen` (Stores: vehicles, rentals, photos, kv). Schemaänderungen nur mit Migration in `onupgradeneeded` und erhöhter Versionsnummer.
 - UI-Texte auf Deutsch. Der PDF-Vertrag bildet die Fricke-Vorlage "PKW-Nutzungsvertrag" nach.
+- Büro-PC-Modus (`localStorage.modus = 'buero'`, Objekt `Buero`): liest den Tablet-Stand aus GitHub, schreibt nie `daten.json`. Vormerkungen vom PC landen in `vormerkungen.json`, das Tablet übernimmt sie in `Sync.up()` und löscht die Datei. Konflikterkennung läuft über den Git-Hash von `daten.json` (`datenSha`), nicht über den Commit.
