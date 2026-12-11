@@ -128,8 +128,15 @@ const DB = {
         // Version 2: Kundenstamm (wird beim Start aus bisherigen Vorgängen befüllt)
         if (ev.oldVersion < 2) d.createObjectStore('customers', { keyPath: 'id', autoIncrement: true });
       };
-      r.onsuccess = () => { DB.db = r.result; res(); };
+      r.onsuccess = () => {
+        DB.db = r.result;
+        // Neue App-Version in anderem Tab will die Datenbank umbauen: hier freigeben und neu laden
+        DB.db.onversionchange = () => { DB.db.close(); location.reload(); };
+        res();
+      };
       r.onerror = () => rej(r.error);
+      // Ein anderer Tab mit alter App-Version hält die Datenbank fest
+      r.onblocked = () => { app.innerHTML = '<div class="card"><b>Die App ist noch in einem anderen Tab oder Fenster geöffnet.</b><br>Bitte alle anderen „Fricke Leihwagen“-Tabs schließen. Diese Seite lädt dann von selbst weiter.</div>'; };
     });
   },
   tx(stores, mode, fn) {
@@ -1002,7 +1009,7 @@ async function route() {
   }
   location.hash = '#/';
 }
-window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); });
+window.addEventListener('hashchange', () => { window.scrollTo(0, 0); if (DB.db) route(); });
 (async () => {
   try { await DB.open(); } catch (e) { app.innerHTML = `<div class="card">Datenbank kann nicht geöffnet werden: ${esc(e.message)}</div>`; return; }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
