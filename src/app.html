@@ -73,6 +73,13 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .suggest { border:1px solid var(--line); border-radius:8px; background:#fff; margin-top:4px; max-height:260px; overflow:auto; }
 .suggest div { padding:10px 12px; cursor:pointer; border-bottom:1px solid #eef; } .suggest div:hover { background:#f2f6fb; }
 .send { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; }
+.badge.res { background:#f1e8fb; color:#6b2fa3; }
+.resv { font-size:14px; background:#f8f3fd; border:1px solid #e3d3f3; border-radius:8px; padding:8px 10px; }
+.resv.due { border-color:#6b2fa3; }
+.chips { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0 12px; }
+.chips button { font:inherit; font-size:15px; padding:9px 14px; border-radius:20px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+.chips button.on { background:var(--blue); color:#fff; border-color:var(--blue); }
+.hide { display:none !important; }
 #ver { text-align:center; font-size:11px; color:#a0a8b4; padding:18px 0 24px; } #ver a { color:inherit; }
 @media (max-width:600px) { .kv { grid-template-columns:1fr; } main { padding:10px; } }
 </style>
@@ -83,6 +90,7 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
   <nav>
     <a href="#/" data-nav="/">Übersicht</a>
     <a href="#/vorgaenge" data-nav="/vorgaenge">Vorgänge</a>
+    <a href="#/kunden" data-nav="/kunden">Kunden</a>
     <a href="#/einstellungen" data-nav="/einstellungen">Einstellungen</a>
   </nav>
 </header>
@@ -101,13 +109,17 @@ const DB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('fricke-leihwagen', 1);
-      r.onupgradeneeded = () => {
+      const r = indexedDB.open('fricke-leihwagen', 2);
+      r.onupgradeneeded = (ev) => {
         const d = r.result;
-        d.createObjectStore('vehicles', { keyPath: 'id', autoIncrement: true });
-        d.createObjectStore('rentals', { keyPath: 'id', autoIncrement: true });
-        d.createObjectStore('photos', { keyPath: 'id', autoIncrement: true }).createIndex('rental_id', 'rental_id');
-        d.createObjectStore('kv');
+        if (ev.oldVersion < 1) {
+          d.createObjectStore('vehicles', { keyPath: 'id', autoIncrement: true });
+          d.createObjectStore('rentals', { keyPath: 'id', autoIncrement: true });
+          d.createObjectStore('photos', { keyPath: 'id', autoIncrement: true }).createIndex('rental_id', 'rental_id');
+          d.createObjectStore('kv');
+        }
+        // Version 2: Kundenstamm (wird beim Start aus bisherigen Vorgängen befüllt)
+        if (ev.oldVersion < 2) d.createObjectStore('customers', { keyPath: 'id', autoIncrement: true });
       };
       r.onsuccess = () => { DB.db = r.result; res(); };
       r.onerror = () => rej(r.error);
@@ -158,6 +170,12 @@ async function setSettings(s) { await DB.put('kv', { ...(await getSettings()), .
 // ================= Automatische Sicherung in ein PRIVATES GitHub-Repository =================
 // Ablage im Repo: daten.json (ohne Bilder), fotos/<id>.jpg, unterschriften/<vorgang>_<feld>.png
 // Bilder werden nur einmal hochgeladen. Token und Repo stehen nur am Tablet (kv 'github'), nie in einer Sicherung.
+// SHA-1 wie Git sie für eine Datei berechnet ("blob <Länge>\0<Inhalt>")
+async function gitBlobSha(text) {
+  const body = new TextEncoder().encode(text), head = new TextEncoder().encode(`blob ${body.length}\0`);
+  const all = new Uint8Array(head.length + body.length); all.set(head); all.set(body, head.length);
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-1', all))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 const SIG_FIELDS = ['out_signatur', 'out_sig_vermieter', 'in_signatur', 'in_sig_vermieter'];
 const Sync = {
   api: () => localStorage.gh_api || 'https://api.github.com',
@@ -221,7 +239,7 @@ const Sync = {
         Sync.conflict = { sha: rem.sha, date: rem.date };
         throw new Error('In GitHub liegt ein anderer Stand. Bitte auf der Übersicht entscheiden.');
       }
-      const [vehicles, rentals, photos, settings] = await Promise.all([DB.all('vehicles'), DB.all('rentals'), DB.all('photos'), DB.get('kv', 'settings')]);
+      const [vehicles, rentals, photos, settings, customers] = await Promise.all([DB.all('vehicles'), DB.all('rentals'), DB.all('photos'), DB.get('kv', 'settings'), DB.all('customers')]);
       const entries = [], wanted = new Set();
       const blob = async (path, base64) => {
         wanted.add(path);
@@ -253,12 +271,19 @@ const Sync = {
         if (/^(fotos|unterschriften)\//.test(path) && !wanted.has(path)) entries.push({ path, mode: '100644', type: 'blob', sha: null });
       }
       const now = new Date().toISOString();
-      const daten = { app: 'fricke-leihwagen', version: 2, erstellt: now, vehicles, rentals: rentalsOut, photos: photoMeta, settings: settings || {} };
+      // Kundenstamm in eigener Datei, nur hochladen, wenn er sich geändert hat
+      const kText = JSON.stringify(customers);
+      const kSha = await gitBlobSha(kText);
+      if (rem.files['kunden.json'] !== kSha) {
+        const k = await Sync.req(c, 'POST', `/repos/${c.repo}/git/blobs`, { content: kText, encoding: 'utf-8' });
+        entries.push({ path: 'kunden.json', mode: '100644', type: 'blob', sha: k.sha });
+      }
+      const daten = { app: 'fricke-leihwagen', version: 4, erstellt: now, vehicles, kunden_datei: 'kunden.json', rentals: rentalsOut, photos: photoMeta, settings: settings || {} };
       const d = await Sync.req(c, 'POST', `/repos/${c.repo}/git/blobs`, { content: JSON.stringify(daten, null, 1), encoding: 'utf-8' });
       entries.push({ path: 'daten.json', mode: '100644', type: 'blob', sha: d.sha });
       const tree = await Sync.req(c, 'POST', `/repos/${c.repo}/git/trees`, { base_tree: rem.treeSha, tree: entries });
       const commit = await Sync.req(c, 'POST', `/repos/${c.repo}/git/commits`, {
-        message: `Sicherung ${fmtDT(now)}: ${vehicles.length} Fahrzeuge, ${rentals.length} Vorgänge, ${photos.length} Fotos`, tree: tree.sha, parents: [rem.sha] });
+        message: `Sicherung ${fmtDT(now)}: ${vehicles.length} Fahrzeuge, ${customers.length} Kunden, ${rentals.length} Vorgänge, ${photos.length} Fotos`, tree: tree.sha, parents: [rem.sha] });
       await Sync.req(c, 'PATCH', `/repos/${c.repo}/git/refs/heads/${rem.branch}`, { sha: commit.sha });
       Sync.conflict = null;
       await Sync.setState({ commit: commit.sha, at: now, dirty: false, error: null });
@@ -281,8 +306,10 @@ const Sync = {
       if (!rem.files[path]) throw new Error('Datei fehlt in GitHub: ' + path);
       return (await Sync.req(c, 'GET', `/repos/${c.repo}/git/blobs/${rem.files[path]}`)).content.replace(/\s/g, '');
     };
-    const daten = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(await getBlob('daten.json')), (ch) => ch.charCodeAt(0))));
+    const getJson = async (path) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(await getBlob(path)), (ch) => ch.charCodeAt(0))));
+    const daten = await getJson('daten.json');
     if (daten.app !== 'fricke-leihwagen') throw new Error('daten.json ist keine Leihwagen-Sicherung');
+    if (daten.kunden_datei) daten.customers = await getJson(daten.kunden_datei);
     const total = daten.photos.length + daten.rentals.length;
     let n = 0;
     const photos = [];
@@ -300,10 +327,12 @@ const Sync = {
     }
     DB.silent = true;
     try {
-      await DB.tx(['vehicles', 'rentals', 'photos', 'kv'], 'readwrite', (t) => {
+      await DB.tx(['vehicles', 'rentals', 'photos', 'customers', 'kv'], 'readwrite', (t) => {
         const put = (s, list) => { const os = t.objectStore(s); os.clear(); list.forEach((x) => os.put(x)); };
         put('vehicles', daten.vehicles); put('rentals', rentals); put('photos', photos);
+        put('customers', daten.customers || deriveCustomers(rentals));
         t.objectStore('kv').put(daten.settings || {}, 'settings');
+        t.objectStore('kv').put(true, 'customers_init');
       });
     } finally { DB.silent = false; }
     Sync.conflict = null;
@@ -422,14 +451,15 @@ function bindSeg(root, state) {
 function photoGroup(el, arr, { art, label, max = 1600 } = {}) {
   const draw = () => {
     el.innerHTML = arr.map((p, i) => `<div class="ph"><img src="${p.data}"><button type="button" class="x" data-i="${i}">×</button></div>`).join('')
-      + `<label class="addph">+ ${esc(label || 'Foto')}<input type="file" accept="image/*" multiple></label>`;
+      + `<label class="addph">📷 ${esc(label || 'Foto')}<br>aufnehmen<input type="file" accept="image/*" capture="environment"></label>`
+      + `<label class="addph">🖼 aus Galerie<input type="file" accept="image/*" multiple></label>`;
     $$('.x', el).forEach((b) => b.onclick = () => { arr.splice(Number(b.dataset.i), 1); draw(); });
-    $('input', el).onchange = async (e) => {
+    $$('input', el).forEach((inp) => inp.onchange = async (e) => {
       busy(true, 'Foto wird verarbeitet...');
       try { for (const f of e.target.files) arr.push({ ...(await resizeImage(f, max)), art }); }
       catch (err) { toast(err.message, true); }
       busy(false); draw();
-    };
+    });
   };
   draw();
 }
@@ -480,9 +510,60 @@ async function savePhotos(rid, phase, fotos, schaeden) {
 async function vehiclesWithRental() {
   const [vs, rs] = await Promise.all([DB.all('vehicles'), DB.all('rentals')]);
   const open = Object.fromEntries(rs.filter((r) => r.status === 'offen').map((r) => [r.vehicle_id, r]));
-  return vs.map((v) => ({ ...v, rental: open[v.id] || null, status: open[v.id] ? 'vermietet' : v.status }))
+  return vs.map((v) => ({ ...v, rental: open[v.id] || null, status: open[v.id] ? 'vermietet' : v.status,
+    res: rs.filter((r) => r.status === 'reserviert' && r.vehicle_id === v.id).sort((a, b) => a.start_at.localeCompare(b.start_at)) }))
     .sort((a, b) => a.kennzeichen.localeCompare(b.kennzeichen));
 }
+
+// ================= Kunden =================
+const K_FIELDS = ['kunde_firma', 'kunde_name', 'kunde_strasse', 'kunde_plz', 'kunde_ort', 'kunde_telefon', 'kunde_email', 'kunde_nr'];
+const F_FIELDS = ['fahrer_name', 'fahrer_geburtsdatum', 'fahrer_strasse', 'fahrer_plz', 'fahrer_ort', 'fahrer_telefon', 'fuehrerschein_nr', 'fuehrerschein_klasse', 'fuehrerschein_datum', 'ausweis_nr'];
+const norm = (x) => String(x || '').trim().toLowerCase();
+const custKey = (c) => norm(c.kunde_firma) + '|' + norm(c.kunde_name);
+// Abgleich: Kunden-Nr., sonst Firma, sonst Name
+function findCustomer(all, r) {
+  if (r.kunde_nr) { const x = all.find((c) => norm(c.kunde_nr) === norm(r.kunde_nr)); if (x) return x; }
+  const exact = all.find((c) => custKey(c) === custKey(r)); if (exact) return exact;
+  if (norm(r.kunde_firma)) { const f = all.filter((c) => norm(c.kunde_firma) === norm(r.kunde_firma) && (!r.kunde_nr || !c.kunde_nr)); if (f.length === 1) return f[0]; }
+  return null;
+}
+const kundeLabel = (c) => [c.kunde_firma, c.kunde_name].filter(Boolean).join(' / ') || '(ohne Namen)';
+function mergeDriver(c, src) {
+  if (!src.fahrer_name || !String(src.fahrer_name).trim()) return;
+  const d = c.fahrer.find((x) => norm(x.fahrer_name) === norm(src.fahrer_name));
+  const o = d || {};
+  for (const f of F_FIELDS) if (src[f]) o[f] = src[f];
+  if (!d) c.fahrer.push(o);
+}
+function deriveCustomers(rentals) {
+  const map = new Map();
+  for (const r of rentals.slice().sort((a, b) => a.id - b.id)) {
+    if (!r.kunde_firma && !r.kunde_name) continue;
+    const c = map.get(custKey(r)) || { fahrer: [], created_at: r.created_at || new Date().toISOString() };
+    for (const f of K_FIELDS) if (r[f]) c[f] = r[f];
+    mergeDriver(c, r);
+    map.set(custKey(r), c);
+  }
+  return [...map.values()];
+}
+// Kunde aus Formulardaten anlegen bzw. aktualisieren, gibt die Kunden-ID zurück
+async function upsertCustomer(r, id) {
+  const all = await DB.all('customers');
+  let c = (id && all.find((x) => x.id === id)) || findCustomer(all, r);
+  c = c ? { ...c, fahrer: [...(c.fahrer || [])] } : { fahrer: [], created_at: new Date().toISOString() };
+  for (const f of K_FIELDS) if (r[f]) c[f] = r[f];
+  mergeDriver(c, r);
+  return DB.put('customers', c);
+}
+async function migrateCustomers() {
+  if (await DB.get('kv', 'customers_init')) return;
+  if (!(await DB.all('customers')).length) {
+    const list = deriveCustomers(await DB.all('rentals'));
+    if (list.length) await DB.tx(['customers'], 'readwrite', (t) => { const os = t.objectStore('customers'); list.forEach((c) => os.add(c)); });
+  }
+  await DB.put('kv', true, 'customers_init');
+}
+const customerRentals = (c, rentals) => rentals.filter((r) => r.customer_id === c.id || (!r.customer_id && custKey(r) === custKey(c)));
 
 // ================= PDF: PKW-Nutzungsvertrag =================
 async function buildPdf(r) {
@@ -776,14 +857,17 @@ const routes = [
   [/^\/checkin\/(\d+)$/, viewCheckin],
   [/^\/vorgaenge$/, viewRentals],
   [/^\/vorgang\/(\d+)$/, viewRental],
+  [/^\/kunden$/, viewCustomers],
+  [/^\/kunde\/(neu|\d+)$/, viewCustomer],
   [/^\/einstellungen$/, viewSettings],
 ];
 async function route() {
-  const p = (location.hash || '#/').slice(1) || '/';
-  $$('nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === p || (a.dataset.nav !== '/' && p.startsWith(a.dataset.nav))));
+  const [p, qs] = ((location.hash || '#/').slice(1) || '/').split('?');
+  const query = Object.fromEntries(new URLSearchParams(qs || ''));
+  $$('nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === p || (a.dataset.nav !== '/' && p.startsWith(a.dataset.nav)) || (a.dataset.nav === '/kunden' && p.startsWith('/kunde/'))));
   for (const [re, fn] of routes) {
     const m = p.match(re);
-    if (m) { try { await fn(...m.slice(1).map(Number)); } catch (e) { console.error(e); app.innerHTML = `<div class="card">Fehler: ${esc(e.message)}</div>`; } return; }
+    if (m) { try { await fn(...m.slice(1).map((x) => (x === 'neu' ? 0 : Number(x))), query); } catch (e) { console.error(e); app.innerHTML = `<div class="card">Fehler: ${esc(e.message)}</div>`; } return; }
   }
   location.hash = '#/';
 }
@@ -792,6 +876,7 @@ window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); })
   try { await DB.open(); } catch (e) { app.innerHTML = `<div class="card">Datenbank kann nicht geöffnet werden: ${esc(e.message)}</div>`; return; }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol === 'https:' && document.querySelector('link[rel=manifest]')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  try { await migrateCustomers(); } catch (e) { console.warn('Kundenübernahme', e); }
   route();
   Sync.check();
 })();
@@ -799,8 +884,8 @@ window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); })
 // ================= Übersicht =================
 async function viewOverview() {
   const [vs, st, rs] = await Promise.all([vehiclesWithRental(), getSettings(), DB.all('rentals')]);
-  const now = Date.now();
-  const unsent = rs.filter((r) => (!r.out_mail || !r.out_cloud) || (r.status === 'abgeschlossen' && (!r.in_mail || !r.in_cloud)));
+  const now = Date.now(), endOfDay = new Date(); endOfDay.setHours(23, 59, 59, 999);
+  const unsent = rs.filter((r) => r.status !== 'reserviert').filter((r) => (!r.out_mail || !r.out_cloud) || (r.status === 'abgeschlossen' && (!r.in_mail || !r.in_cloud)));
   const [gh, ss] = await Promise.all([Sync.cfg(), Sync.state()]);
   const lastBackup = gh && ss.at && (!st.letzte_sicherung || ss.at > st.letzte_sicherung) ? ss.at : st.letzte_sicherung;
   const backupAge = lastBackup ? (now - new Date(lastBackup)) / 864e5 : Infinity;
@@ -820,9 +905,12 @@ async function viewOverview() {
         <div>${esc([v.marke, v.modell].filter(Boolean).join(' ') || '-')} <span class="mut">${esc(v.kraftstoff || '')}, ${fmtKm(v.km_stand)}</span></div>
         ${r ? `<div class="mut">Mieter: <b style="color:#1b2430">${esc(r.kunde_firma || r.kunde_name)}</b>${r.fahrer_name ? `<br>Fahrer: ${esc(r.fahrer_name)}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}` : ''}
           <br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
+        ${v.res.map((x) => { const due = new Date(x.start_at) < endOfDay; return `<div class="resv ${due ? 'due' : ''}"><span class="badge res">vorgemerkt</span> <a href="#/vorgang/${x.id}"><b>${esc(kundeLabel(x))}</b></a>${x.fahrer_name ? ', ' + esc(x.fahrer_name) : ''}
+          <br>${fmtDT(x.start_at)} bis ${x.geplant_bis ? fmtDT(x.geplant_bis) : 'offen'}${due && !r ? ` <a class="btn ok small" href="#/checkout/${v.id}?res=${x.id}">Ausgeben</a>` : ''}</div>`; }).join('')}
         <div class="actions">
           ${r ? `<a class="btn ok" href="#/checkin/${r.id}">Check-In (Rücknahme)</a><a class="btn sec" href="#/vorgang/${r.id}">Details</a>`
             : v.status === 'verfuegbar' ? `<a class="btn" href="#/checkout/${v.id}">Check-Out (Ausgabe)</a>` : ''}
+          <a class="btn sec" href="#/checkout/${v.id}?mode=vormerken">Vormerken</a>
         </div></div>`;
     }).join('')}</div>`;
   const run = async (fn, text) => { busy(true, text); try { await fn(); toast('Erledigt'); } catch (e) { toast(e.message, true); } busy(false); route(); };
@@ -831,29 +919,44 @@ async function viewOverview() {
   if ($('#syRetry')) $('#syRetry').onclick = () => run(() => Sync.up(), 'Wird gesichert...');
 }
 
-// ================= Check-Out =================
-async function viewCheckout(vehicleId) {
-  const [vs, st, rs] = await Promise.all([vehiclesWithRental(), getSettings(), DB.all('rentals')]);
-  const v = vs.find((x) => x.id === vehicleId);
+// ================= Check-Out / Vormerkung =================
+// query: res = ID einer Vormerkung (ausgeben oder bearbeiten), mode = 'vormerken', kunde = Kunden-ID zum Vorausfüllen
+async function viewCheckout(vehicleId, q = {}) {
+  const [vs, st, customers, rentals] = await Promise.all([vehiclesWithRental(), getSettings(), DB.all('customers'), DB.all('rentals')]);
+  const res = q.res ? await DB.get('rentals', Number(q.res)) : null;
+  if (q.res && (!res || res.status !== 'reserviert')) { location.hash = `#/vorgang/${q.res}`; return; }
+  let v = vs.find((x) => x.id === vehicleId);
   if (!v) throw new Error('Fahrzeug nicht gefunden');
-  if (v.rental) { location.hash = `#/vorgang/${v.rental.id}`; return; }
-  const s = { out_tank: null, out_sauber_innen: 'sauber', out_sauber_aussen: 'sauber' };
-  const ausweis = [], fuehrerschein = [], fahrzeug = [], schaeden = [];
+  const s = { mode: q.mode === 'vormerken' || v.rental ? 'vormerken' : 'ausgabe', out_tank: null, out_sauber_innen: 'sauber', out_sauber_aussen: 'sauber' };
+  let customerId = res?.customer_id || (q.kunde ? Number(q.kunde) : null);
+  const existing = res ? await DB.photosOf(res.id) : [];
+  const fuehrerschein = existing.filter((p) => p.art === 'fuehrerschein'), ausweis = existing.filter((p) => p.art === 'ausweis');
+  const origIds = [...fuehrerschein, ...ausweis].map((p) => p.id);
+  const fahrzeug = [], schaeden = [];
   const bis = new Date(); bis.setDate(bis.getDate() + 1); bis.setHours(17, 0, 0, 0);
   const inp = (n, l, t = 'text', extra = '') => `<label>${l}<input name="${n}" type="${t}" ${extra}></label>`;
+  const vehOpts = vs.filter((x) => x.aktiv !== false || x.id === vehicleId)
+    .map((x) => `<option value="${x.id}" ${x.id === vehicleId ? 'selected' : ''}>${esc(x.kennzeichen)} ${esc([x.marke, x.modell].filter(Boolean).join(' '))}${x.rental ? ' (vermietet)' : x.status === 'werkstatt' ? ' (Werkstatt)' : ''}</option>`).join('');
 
-  app.innerHTML = `<h1>Check-Out <span class="plate">${esc(v.kennzeichen)}</span> <span class="mut">${esc([v.marke, v.modell].filter(Boolean).join(' '))}</span></h1>
-  <form id="f" autocomplete="off">
+  app.innerHTML = `<h1 id="title"></h1>
+  <form id="f" autocomplete="off" novalidate>
+    <div class="card">
+      ${segHtml('mode', [['ausgabe', 'Jetzt ausgeben (mit Unterschrift)'], ['vormerken', 'Nur vormerken (ohne Unterschrift)']], s.mode)}
+      <div class="row" style="margin-top:14px"><label>Fahrzeug<select name="vehicle_id">${vehOpts}</select></label></div>
+      ${res ? `<p class="mut" style="margin:0">Vormerkung Nr. ${res.id} vom ${fmtDT(res.created_at)}</p>` : ''}
+    </div>
     <div class="card"><h2>Kunde / Mieter</h2>
-      <label>Kunde suchen (aus früheren Vorgängen)<input id="kSearch" placeholder="Name, Firma, Kunden-Nr."></label><div id="kSug"></div>
+      <label>Kunde suchen (Kundenstamm)<input id="kSearch" placeholder="Firma, Name, Kunden-Nr. oder Fahrer"></label><div id="kSug"></div>
+      <div id="kSel" class="mut"></div>
       <div class="row">${inp('kunde_firma', 'Firma')}${inp('kunde_name', 'Name / Ansprechpartner')}</div>
       <div class="row">${inp('kunde_strasse', 'Straße & Hausnummer')}${inp('kunde_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('kunde_ort', 'Ort')}</div>
       <div class="row">${inp('kunde_telefon', 'Telefon', 'tel')}${inp('kunde_email', 'E-Mail', 'email')}${inp('kunde_nr', 'Kunden-Nr.')}</div>
       <div class="row">${inp('kunde_fahrzeug', 'Kennz. Kundenfahrzeug', 'text', 'style="text-transform:uppercase"')}${inp('auftrag_nr', 'Auftrags-Nr.')}${inp('zweck', 'Zweck', 'text', 'placeholder="z.B. Werkstattersatz"')}</div>
     </div>
     <div class="card"><h2>Fahrer</h2>
+      <div id="fChips"></div>
       <label class="check"><input type="checkbox" id="same"> Fahrer ist der Kunde (Name/Adresse übernehmen)</label><br>
-      <div class="row">${inp('fahrer_name', 'Name Fahrer *', 'text', 'required')}${inp('fahrer_geburtsdatum', 'Geburtsdatum', 'date')}${inp('fahrer_telefon', 'Telefon Fahrer', 'tel')}</div>
+      <div class="row">${inp('fahrer_name', 'Name Fahrer *')}${inp('fahrer_geburtsdatum', 'Geburtsdatum', 'date')}${inp('fahrer_telefon', 'Telefon Fahrer', 'tel')}</div>
       <div class="row">${inp('fahrer_strasse', 'Straße & Hausnummer')}${inp('fahrer_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('fahrer_ort', 'Ort')}</div>
       <div class="row">${inp('fuehrerschein_nr', 'Führerschein-Nr.')}${inp('fuehrerschein_klasse', 'Führerscheinklasse', 'text', 'placeholder="z.B. B, C, CE"')}${inp('fuehrerschein_datum', 'ausgestellt am', 'date')}</div>
       <div class="row">${inp('ausweis_nr', 'Ausweis-Nr.')}</div>
@@ -861,29 +964,37 @@ async function viewCheckout(vehicleId) {
       <label style="margin-top:12px">Personalausweis (Vorder- und Rückseite, nur mit Zustimmung)</label><div class="photos" id="phAw"></div>
     </div>
     <div class="card"><h2>Mietzeitraum</h2>
-      <div class="row"><label>Ausgabe<input name="start_at" type="datetime-local" value="${toLocalInput(new Date())}"></label>
-      <label>Vereinbarte Rückgabe<input name="geplant_bis" type="datetime-local" value="${toLocalInput(bis)}"></label></div>
+      <div class="row"><label><span id="lStart">Ausgabe</span><input name="start_at" type="datetime-local"></label>
+      <label>Vereinbarte Rückgabe<input name="geplant_bis" type="datetime-local"></label></div>
+      <div id="overlap"></div>
+      <label>Bemerkung<textarea name="out_bemerkung"></textarea></label>
     </div>
-    <div class="card"><h2>Zustand bei Ausgabe</h2>
-      <div class="row"><label>Kilometerstand *<input name="out_km" type="number" inputmode="numeric" required value="${v.km_stand ?? ''}"></label></div>
+    <div class="card only-out"><h2>Zustand bei Ausgabe</h2>
+      <div class="row"><label>Kilometerstand *<input name="out_km" type="number" inputmode="numeric"></label></div>
       <label>Tankinhalt / Ladestand *</label>${tankHtml('out_tank')}
       <div class="row" style="margin-top:14px"><div><label>Sauberkeit innen</label>${segHtml('out_sauber_innen', SAUBER, 'sauber')}</div>
       <div><label>Sauberkeit außen</label>${segHtml('out_sauber_aussen', SAUBER, 'sauber')}</div></div>
       <label style="margin-top:14px">Fahrzeugfotos (optional, Rundum)</label><div class="photos" id="phFz"></div>
     </div>
-    <div class="card"><h2>Schäden / Mängel vor Fahrtbeginn</h2><div id="dmg"></div>
-      <label>Bemerkung<textarea name="out_bemerkung"></textarea></label></div>
-    <div class="card"><h2>Vereinbarung & Unterschriften</h2>
+    <div class="card only-out"><h2>Schäden / Mängel vor Fahrtbeginn</h2><div id="dmg"></div></div>
+    <div class="card only-out"><h2>Vereinbarung & Unterschriften</h2>
       <div class="terms">Pro angebrochenen Kalendertag wird eine Gebühr von ${esc(st.tagesgebuehr)} € fällig.\n\n${esc(st.vereinbarung)}</div>
       <label class="check"><input type="checkbox" id="agb"> Kunde/Fahrer hat die Vereinbarung gelesen und akzeptiert *</label><br>
       ${sigHtml('sigK', 'Unterschrift Kunde/Fahrer *')}
-      <div class="row" style="margin-top:14px">${inp('out_mitarbeiter', 'Mitarbeiter (Vermieter) *', 'text', `required value="${esc(localStorage.mitarbeiter || '')}"`)}</div>
+      <div class="row" style="margin-top:14px">${inp('out_mitarbeiter', 'Mitarbeiter (Vermieter) *', 'text', `value="${esc(localStorage.mitarbeiter || '')}"`)}</div>
       ${sigHtml('sigV', 'Unterschrift Vermieter *')}
     </div>
-    <div class="sticky-submit"><button class="btn ok" style="width:100%">Check-Out abschließen</button></div>
+    <div class="sticky-submit"><button class="btn ok" style="width:100%" id="submitBtn"></button></div>
   </form>`;
 
   const f = $('#f');
+  // Vorausfüllen aus Vormerkung
+  if (res) for (const el of $$('input[name], textarea[name]', f)) if (res[el.name] != null && el.type !== 'datetime-local') el.value = res[el.name];
+  f.start_at.value = toLocalInput(res?.start_at && (s.mode === 'vormerken' || new Date(res.start_at) > new Date()) ? res.start_at : new Date());
+  if (res && s.mode === 'ausgabe') f.start_at.value = toLocalInput(new Date());
+  f.geplant_bis.value = res?.geplant_bis ? toLocalInput(res.geplant_bis) : toLocalInput(bis);
+  f.out_km.value = v.km_stand ?? '';
+
   bindSeg(f, s);
   photoGroup($('#phFs'), fuehrerschein, { art: 'fuehrerschein', label: 'Foto Führerschein', max: 2000 });
   photoGroup($('#phAw'), ausweis, { art: 'ausweis', label: 'Foto Ausweis', max: 2000 });
@@ -891,49 +1002,114 @@ async function viewCheckout(vehicleId) {
   damageList($('#dmg'), schaeden);
   const sigK = new SignaturePad($('#sigK')), sigV = new SignaturePad($('#sigV'));
   $$('[data-clear]').forEach((b) => b.onclick = () => (b.dataset.clear === 'sigK' ? sigK : sigV).clear());
+
+  // Überschneidung mit anderen Vormerkungen / Vermietung des Fahrzeugs
+  const overlaps = () => {
+    const a0 = new Date(f.start_at.value || Date.now()).getTime(), a1 = f.geplant_bis.value ? new Date(f.geplant_bis.value).getTime() : Infinity;
+    return rentals.filter((r) => r.vehicle_id === v.id && r.id !== res?.id && (r.status === 'reserviert' || r.status === 'offen'))
+      .filter((r) => { const b0 = new Date(r.start_at).getTime(), b1 = r.geplant_bis ? new Date(r.geplant_bis).getTime() : Infinity; return a0 < b1 && b0 < a1; });
+  };
+  const apply = () => {
+    const out = s.mode === 'ausgabe';
+    $$('.only-out', f).forEach((el) => el.classList.toggle('hide', !out));
+    $('#lStart').textContent = out ? 'Ausgabe' : 'Abholung geplant';
+    $('#submitBtn').textContent = out ? (res ? 'Vormerkung ausgeben: Check-Out abschließen' : 'Check-Out abschließen') : (res ? 'Vormerkung speichern' : 'Vormerken');
+    $('#title').innerHTML = `${out ? 'Check-Out' : 'Vormerkung'} <span class="plate">${esc(v.kennzeichen)}</span> <span class="mut">${esc([v.marke, v.modell].filter(Boolean).join(' '))}</span>`;
+    const ov = overlaps();
+    $('#overlap').innerHTML = (out && v.rental ? `<div class="warnbox">Dieses Fahrzeug ist noch vermietet (Vorgang ${v.rental.id}). Ausgabe erst nach dem Check-In möglich.</div>` : '')
+      + (ov.length ? `<div class="warnbox">Überschneidung mit: ${ov.map((r) => `${r.status === 'offen' ? 'Vermietung' : 'Vormerkung'} ${r.id} (${esc(kundeLabel(r))}, ${fmtDT(r.start_at)} bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'})`).join('; ')}</div>` : '');
+  };
+  $('[data-seg=mode]', f).addEventListener('click', () => setTimeout(apply));
+  f.vehicle_id.onchange = () => {
+    const nv = vs.find((x) => x.id === Number(f.vehicle_id.value));
+    if (f.out_km.value === String(v.km_stand ?? '')) f.out_km.value = nv.km_stand ?? '';
+    v = nv; apply();
+  };
+  f.start_at.onchange = f.geplant_bis.onchange = apply;
+  apply();
+
   $('#same').onchange = (e) => {
     if (!e.target.checked) return;
     f.fahrer_name.value = f.kunde_name.value; f.fahrer_strasse.value = f.kunde_strasse.value;
     f.fahrer_plz.value = f.kunde_plz.value; f.fahrer_ort.value = f.kunde_ort.value; f.fahrer_telefon.value = f.kunde_telefon.value;
   };
-  // Kundensuche aus früheren Vorgängen
-  const FIELDS = ['kunde_firma', 'kunde_name', 'kunde_strasse', 'kunde_plz', 'kunde_ort', 'kunde_telefon', 'kunde_email', 'kunde_nr', 'fahrer_name', 'fahrer_geburtsdatum', 'fahrer_strasse', 'fahrer_plz', 'fahrer_ort', 'fahrer_telefon', 'fuehrerschein_nr', 'fuehrerschein_klasse', 'fuehrerschein_datum', 'ausweis_nr'];
-  $('#kSearch').oninput = (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    if (q.length < 2) { $('#kSug').innerHTML = ''; return; }
-    const seen = new Set();
-    const list = rs.slice().sort((a, b) => b.id - a.id).filter((r) => [r.kunde_firma, r.kunde_name, r.fahrer_name, r.kunde_nr].some((x) => (x || '').toLowerCase().includes(q)))
-      .filter((r) => { const k = [r.kunde_firma, r.kunde_name, r.fahrer_name].join('|'); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 15);
-    $('#kSug').innerHTML = list.length ? `<div class="suggest">${list.map((c, i) => `<div data-i="${i}"><b>${esc(c.kunde_firma || c.kunde_name)}</b> ${c.kunde_firma && c.kunde_name ? esc(c.kunde_name) : ''} <span class="mut">Fahrer: ${esc(c.fahrer_name || '-')}, ${esc(c.kunde_ort || '')}</span></div>`).join('')}</div>` : '<div class="mut">Nichts gefunden</div>';
-    $$('#kSug [data-i]').forEach((d) => d.onclick = () => {
-      const c = list[Number(d.dataset.i)];
-      for (const k of FIELDS) if (f[k] && c[k] != null) f[k].value = c[k];
-      $('#kSug').innerHTML = ''; $('#kSearch').value = '';
+
+  // Kundenauswahl aus dem Kundenstamm, danach Fahrer antippen
+  const chooseCustomer = (c, fillDriver) => {
+    customerId = c.id;
+    for (const k of K_FIELDS) f[k].value = c[k] || '';
+    $('#kSel').innerHTML = `${c.gesperrt ? '<div class="warnbox">Im Kundenstamm ist für diesen Kunden „Auftragsanlage sperren“ gesetzt.</div>' : ''}Kunde aus Kundenstamm: <b>${esc(kundeLabel(c))}</b>${c.kunde_nr ? ' (Kd-Nr. ' + esc(c.kunde_nr) + ')' : ''} <a href="#" id="kClear">Auswahl aufheben</a>`;
+    $('#kClear').onclick = (e) => { e.preventDefault(); customerId = null; $('#kSel').innerHTML = ''; $('#fChips').innerHTML = ''; };
+    const ds = c.fahrer || [];
+    const fill = (d) => { for (const k of F_FIELDS) f[k].value = d ? d[k] || '' : ''; };
+    $('#fChips').innerHTML = ds.length ? `<label>Fahrer wählen</label><div class="chips">${ds.map((d, i) => `<button type="button" data-d="${i}">${esc(d.fahrer_name)}</button>`).join('')}<button type="button" data-d="neu">+ anderer Fahrer</button></div>` : '';
+    $$('#fChips [data-d]').forEach((b) => b.onclick = () => {
+      $$('#fChips button').forEach((x) => x.classList.toggle('on', x === b));
+      fill(b.dataset.d === 'neu' ? null : ds[Number(b.dataset.d)]);
+      if (b.dataset.d === 'neu') f.fahrer_name.focus();
     });
+    if (fillDriver && ds.length === 1) $('#fChips [data-d="0"]').click();
+  };
+  if (customerId) { const c = customers.find((x) => x.id === customerId); if (c) chooseCustomer(c, !res); }
+  $('#kSearch').oninput = (e) => {
+    const qq = norm(e.target.value);
+    if (qq.length < 2) { $('#kSug').innerHTML = ''; return; }
+    const list = customers.filter((c) => kundeMatch(c, qq)).slice(0, 15);
+    $('#kSug').innerHTML = list.length ? `<div class="suggest">${list.map((c, i) => `<div data-i="${i}"><b>${esc(kundeLabel(c))}</b> <span class="mut">${esc([c.kunde_nr, c.kunde_plz, c.kunde_ort].filter(Boolean).join(' '))}${(c.fahrer || []).length ? ' | Fahrer: ' + esc(c.fahrer.map((d) => d.fahrer_name).join(', ')) : ''}</span></div>`).join('')}</div>` : '<div class="mut">Kein Kunde gefunden. Einfach unten eintragen, er wird beim Speichern angelegt.</div>';
+    $$('#kSug [data-i]').forEach((d) => d.onclick = () => { chooseCustomer(list[Number(d.dataset.i)], true); $('#kSug').innerHTML = ''; $('#kSearch').value = ''; });
   };
 
   f.onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(f));
+    const vid = Number(fd.vehicle_id); delete fd.vehicle_id;
     if (!fd.kunde_name && !fd.kunde_firma) return toast('Kunde (Firma oder Name) fehlt', true);
+    if (!fd.fahrer_name) return toast('Name Fahrer fehlt', true);
+    const base = { ...(res || {}), ...fd, vehicle_id: vid, kunde_fahrzeug: (fd.kunde_fahrzeug || '').toUpperCase(),
+      start_at: fromLocalInput(fd.start_at) || new Date().toISOString(), geplant_bis: fromLocalInput(fd.geplant_bis), created_at: res?.created_at || new Date().toISOString() };
+    const ov = overlaps();
+    const keepIds = [...fuehrerschein, ...ausweis].filter((p) => p.id).map((p) => p.id);
+    const removed = origIds.filter((id) => !keepIds.includes(id));
+    const newPhotos = (list) => list.filter((p) => !p.id);
+
+    if (s.mode === 'vormerken') {
+      if (ov.length && !confirm('Der Zeitraum überschneidet sich mit einer anderen Vormerkung oder Vermietung dieses Fahrzeugs. Trotzdem speichern?')) return;
+      busy(true, 'Wird gespeichert...');
+      try {
+        base.customer_id = await upsertCustomer(base, customerId);
+        const r = { ...base, status: 'reserviert' };
+        r.id = await DB.put('rentals', r);
+        if (removed.length) await DB.tx(['photos'], 'readwrite', (t) => removed.forEach((id) => t.objectStore('photos').delete(id)));
+        await savePhotos(r.id, 'checkout', [...newPhotos(fuehrerschein), ...newPhotos(ausweis)], []);
+        busy(false); toast('Vormerkung gespeichert');
+        location.hash = `#/vorgang/${r.id}`;
+      } catch (err) { busy(false); toast('Fehler beim Speichern: ' + err.message, true); }
+      return;
+    }
+
+    if (v.rental) return toast(`${v.kennzeichen} ist noch vermietet. Erst Check-In machen.`, true);
+    if (fd.out_km === '') return toast('Kilometerstand fehlt', true);
     if (s.out_tank == null) return toast('Tankinhalt auswählen', true);
     if (!fuehrerschein.length && !confirm('Kein Foto vom Führerschein. Trotzdem fortfahren?')) return;
     if (!$('#agb').checked) return toast('Vereinbarung muss akzeptiert werden', true);
     const sk = sigK.get(), sv = sigV.get();
     if (!sk) return toast('Unterschrift Kunde/Fahrer fehlt', true);
+    if (!fd.out_mitarbeiter) return toast('Mitarbeiter (Vermieter) fehlt', true);
     if (!sv) return toast('Unterschrift Vermieter fehlt', true);
-    if ((await vehiclesWithRental()).find((x) => x.id === v.id).rental) return toast('Fahrzeug ist bereits vermietet', true);
+    if ((await vehiclesWithRental()).find((x) => x.id === vid).rental) return toast('Fahrzeug ist bereits vermietet', true);
     localStorage.mitarbeiter = fd.out_mitarbeiter;
     busy(true, 'Wird gespeichert...');
     try {
-      const r = { ...fd, vehicle_id: v.id, status: 'offen', kunde_fahrzeug: (fd.kunde_fahrzeug || '').toUpperCase(),
-        start_at: fromLocalInput(fd.start_at) || new Date().toISOString(), geplant_bis: fromLocalInput(fd.geplant_bis),
+      base.customer_id = await upsertCustomer(base, customerId);
+      const r = { ...base, status: 'offen', vorgemerkt_am: res ? res.created_at : undefined,
         out_km: int(fd.out_km), out_tank: s.out_tank, out_sauber_innen: s.out_sauber_innen, out_sauber_aussen: s.out_sauber_aussen,
-        out_signatur: sk, out_sig_vermieter: sv, created_at: new Date().toISOString() };
+        out_signatur: sk, out_sig_vermieter: sv };
+      if (!res) r.created_at = new Date().toISOString();
       r.id = await DB.put('rentals', r);
-      r.out_schaeden = await savePhotos(r.id, 'checkout', [...fuehrerschein, ...ausweis, ...fahrzeug], schaeden);
+      if (removed.length) await DB.tx(['photos'], 'readwrite', (t) => removed.forEach((id) => t.objectStore('photos').delete(id)));
+      r.out_schaeden = await savePhotos(r.id, 'checkout', [...newPhotos(fuehrerschein), ...newPhotos(ausweis), ...fahrzeug], schaeden);
       await DB.put('rentals', r);
-      const veh = await DB.get('vehicles', v.id);
+      const veh = await DB.get('vehicles', vid);
       if (r.out_km != null) veh.km_stand = r.out_km;
       await DB.put('vehicles', veh);
       busy(false);
@@ -1030,18 +1206,18 @@ async function viewRentals() {
   const vmap = Object.fromEntries(vs.map((v) => [v.id, v]));
   app.innerHTML = `<h1>Vorgänge</h1><div class="card"><div class="row">
     <label>Suche<input id="q" placeholder="Kunde, Fahrer, Kennzeichen, Auftrag"></label>
-    <label>Status<select id="st"><option value="">alle</option><option value="offen">offen (vermietet)</option><option value="abgeschlossen">abgeschlossen</option></select></label>
+    <label>Status<select id="st"><option value="">alle</option><option value="reserviert">vorgemerkt</option><option value="offen">offen (vermietet)</option><option value="abgeschlossen">abgeschlossen</option></select></label>
   </div><div id="list"></div></div>`;
   const draw = () => {
     const q = $('#q').value.trim().toLowerCase(), stv = $('#st').value;
     const list = rs.filter((r) => (!stv || r.status === stv) && (!q || [r.kunde_firma, r.kunde_name, r.fahrer_name, vmap[r.vehicle_id]?.kennzeichen, r.auftrag_nr].some((x) => (x || '').toLowerCase().includes(q))))
       .sort((a, b) => b.id - a.id);
-    const ok = (r) => { const p = r.status === 'offen' ? 'out_' : 'in_'; return `${r[p + 'mail'] ? '✔' : '<span style="color:var(--bad)">✖</span>'} / ${r[p + 'cloud'] ? '✔' : '<span style="color:var(--bad)">✖</span>'}`; };
+    const ok = (r) => { if (r.status === 'reserviert') return '-'; const p = r.status === 'offen' ? 'out_' : 'in_'; return `${r[p + 'mail'] ? '✔' : '<span style="color:var(--bad)">✖</span>'} / ${r[p + 'cloud'] ? '✔' : '<span style="color:var(--bad)">✖</span>'}`; };
     $('#list').innerHTML = list.length ? `<table><tr><th>Nr.</th><th>Fahrzeug</th><th>Mieter / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Km</th><th>Mail/Cloud</th></tr>
       ${list.map((r) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(vmap[r.vehicle_id]?.kennzeichen)}</b></td>
         <td>${esc(r.kunde_firma || r.kunde_name)}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
         <td>${fmtDT(r.start_at)}</td>
-        <td>${r.status === 'offen' ? `<span class="badge vermietet">offen</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : fmtDT(r.in_at)}${r.in_neue_schaeden ? '<br><span class="badge bad">neue Schäden</span>' : ''}</td>
+        <td>${r.status === 'reserviert' ? `<span class="badge res">vorgemerkt</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : r.status === 'offen' ? `<span class="badge vermietet">offen</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : fmtDT(r.in_at)}${r.in_neue_schaeden ? '<br><span class="badge bad">neue Schäden</span>' : ''}</td>
         <td>${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'}</td>
         <td>${ok(r)}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vorgänge.</p>';
     $$('#list tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/vorgang/${tr.dataset.id}`));
@@ -1054,6 +1230,7 @@ async function viewRental(id) {
   const r = await DB.get('rentals', id);
   if (!r) throw new Error('Vorgang nicht gefunden');
   const [v, photos, st] = await Promise.all([DB.get('vehicles', r.vehicle_id), DB.photosOf(id), getSettings()]);
+  if (r.status === 'reserviert') return viewReservation(r, v, photos);
   const done = r.status === 'abgeschlossen';
   const P = done ? 'in_' : 'out_';
   const overdue = !done && r.geplant_bis && new Date(r.geplant_bis) < Date.now();
@@ -1105,6 +1282,214 @@ async function viewRental(id) {
     await DB.tx(['rentals', 'photos'], 'readwrite', (t) => { t.objectStore('rentals').delete(r.id); photos.forEach((p) => t.objectStore('photos').delete(p.id)); });
     toast('Vorgang gelöscht'); location.hash = '#/vorgaenge';
   };
+}
+
+async function viewReservation(r, v, photos) {
+  const busyV = (await vehiclesWithRental()).find((x) => x.id === r.vehicle_id)?.rental;
+  const cust = r.customer_id ? await DB.get('customers', r.customer_id) : null;
+  app.innerHTML = `<h1>Vormerkung ${r.id} <span class="plate">${esc(v.kennzeichen)}</span> <span class="badge res">vorgemerkt</span></h1>
+    ${cust?.gesperrt ? '<div class="warnbox">Im Kundenstamm ist für diesen Kunden „Auftragsanlage sperren“ gesetzt.</div>' : ''}
+    <div class="card"><div class="kv">
+      <div>Fahrzeug</div><div>${esc(v.kennzeichen)} ${esc([v.marke, v.modell].filter(Boolean).join(' '))}</div>
+      <div>Abholung</div><div>${fmtDT(r.start_at)}</div><div>Rückgabe geplant</div><div>${fmtDT(r.geplant_bis) || 'offen'}</div>
+      <div>Kunde</div><div>${cust ? `<a href="#/kunde/${cust.id}">${esc(kundeLabel(r))}</a>` : esc(kundeLabel(r))}${r.kunde_nr ? ' (Kd-Nr. ' + esc(r.kunde_nr) + ')' : ''}</div>
+      <div>Anschrift</div><div>${esc(kundeAdr(r) || '-')}</div>
+      <div>Telefon / E-Mail</div><div>${esc([r.kunde_telefon, r.kunde_email].filter(Boolean).join(' / ') || '-')}</div>
+      <div>Fahrer</div><div>${esc(r.fahrer_name || '-')}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}</div>
+      <div>Führerschein</div><div>${esc([r.fuehrerschein_nr, r.fuehrerschein_klasse].filter(Boolean).join(', ') || '-')}</div>
+      <div>Auftrag / Zweck</div><div>${esc([r.auftrag_nr, r.zweck].filter(Boolean).join(' / ') || '-')}</div>
+      <div>Bemerkung</div><div>${esc(r.out_bemerkung || '-')}</div>
+      <div>Angelegt</div><div>${fmtDT(r.created_at)}</div>
+    </div>
+    ${photos.length ? `<div class="photos">${photos.map((p) => `<div class="ph"><img src="${p.data}" loading="lazy"><div class="cap">${esc(ART[p.art] || p.art)}</div></div>`).join('')}</div>` : ''}
+    ${busyV ? `<div class="warnbox" style="margin-top:12px">Das Fahrzeug ist noch vermietet (<a href="#/vorgang/${busyV.id}">Vorgang ${busyV.id}</a>). Ausgabe erst nach dem Check-In oder mit anderem Fahrzeug über „Bearbeiten“.</div>` : ''}
+    <div class="actions">${busyV ? '' : `<a class="btn ok" href="#/checkout/${r.vehicle_id}?res=${r.id}">Jetzt ausgeben (Check-Out)</a>`}
+      <a class="btn sec" href="#/checkout/${r.vehicle_id}?res=${r.id}&mode=vormerken">Bearbeiten</a>
+      <button class="btn bad small" id="delR">Vormerkung löschen</button></div></div>`;
+  $('#delR').onclick = async () => {
+    if (!confirm(`Vormerkung ${r.id} löschen?`)) return;
+    await DB.tx(['rentals', 'photos'], 'readwrite', (t) => { t.objectStore('rentals').delete(r.id); photos.forEach((p) => t.objectStore('photos').delete(p.id)); });
+    toast('Vormerkung gelöscht'); location.hash = '#/';
+  };
+}
+
+// ================= Kundenstamm =================
+// CSV-Export aus der Kundenverwaltung (Semikolon, UTF-16/UTF-8/Windows-1252)
+function decodeCsv(buf) {
+  const b = new Uint8Array(buf);
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+  if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return new TextDecoder('windows-1252').decode(b); }
+}
+function parseCsv(text) {
+  text = text.replace(/^﻿/, '');
+  const first = text.slice(0, text.indexOf('\n') + 1 || undefined);
+  const sep = (first.match(/;/g) || []).length >= (first.match(/,/g) || []).length ? ';' : ',';
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"' && cur === '') q = true; // nur am Feldanfang, sonst normales Zeichen
+    else if (ch === sep) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+    else cur += ch;
+  }
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+const deDate = (s) => { const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})/.exec((s || '').trim()); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
+function csvToCustomers(rows) {
+  const h = rows[0].map((x) => norm(x).replace(/\.$/, ''));
+  const col = (...names) => h.findIndex((x) => names.includes(x));
+  const C = { nr: col('kunden-nr', 'kundennr', 'kundennummer'), name: col('name', 'name1', 'firma'), vor: col('vorname'), plz: col('plz'), ort: col('ort'),
+    str: col('straße', 'strasse'), geb: col('geburtstag', 'geburtsdatum'), art: col('kunden-art', 'kundenart'), grp: col('kundengruppe'),
+    sperr: col('auftragsanlage sperren'), tel: col('telefon', 'tel'), mail: col('e-mail', 'email') };
+  if (C.name < 0) throw new Error('Spalte „Name“ nicht gefunden. Ist das der Kunden-Export?');
+  const g = (r, i) => (i >= 0 ? (r[i] || '').trim() : '');
+  return rows.slice(1).map((r) => {
+    const name = g(r, C.name), vor = g(r, C.vor), art = g(r, C.art);
+    const person = !!vor || art === 'Privat';
+    const c = { kunde_nr: g(r, C.nr), kunde_strasse: g(r, C.str), kunde_plz: g(r, C.plz), kunde_ort: g(r, C.ort),
+      kunde_telefon: g(r, C.tel), kunde_email: g(r, C.mail), kunde_art: art, kundengruppe: g(r, C.grp),
+      kunde_firma: person ? '' : name, kunde_name: person ? [vor, name].filter(Boolean).join(' ') : '',
+      gesperrt: g(r, C.sperr) === 'Ja', geburtsdatum: deDate(g(r, C.geb)) };
+    for (const k of Object.keys(c)) if (c[k] === '' || c[k] === false) delete c[k];
+    return c;
+  }).filter((c) => c.kunde_firma || c.kunde_name);
+}
+// Import: vorhandene Kunden (gleiche Kunden-Nr., sonst gleicher Name) werden aktualisiert, Fahrer und Notizen bleiben
+async function importCustomers(list) {
+  const all = await DB.all('customers');
+  const byNr = new Map(all.filter((c) => c.kunde_nr).map((c) => [norm(c.kunde_nr), c]));
+  const loose = all.filter((c) => !c.kunde_nr); // z.B. aus alten Vorgängen, ohne Kunden-Nr.
+  let neu = 0, akt = 0; const now = new Date().toISOString();
+  const out = list.map((n) => {
+    const old = (n.kunde_nr && byNr.get(norm(n.kunde_nr))) || findCustomer(loose, { ...n, kunde_nr: '' });
+    if (old) { akt++; loose.splice(loose.indexOf(old), 1); byNr.set(norm(n.kunde_nr), old); const c = { ...old, ...n, fahrer: old.fahrer || [] }; if (!n.gesperrt) delete c.gesperrt; return c; }
+    neu++; return { ...n, fahrer: [], created_at: now, quelle: 'import' };
+  });
+  await DB.tx(['customers'], 'readwrite', (t) => { const os = t.objectStore('customers'); out.forEach((c) => os.put(c)); });
+  return { neu, akt };
+}
+const kundeAdr = (c) => [c.kunde_strasse, [c.kunde_plz, c.kunde_ort].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+const kundeMatch = (c, q) => [c.kunde_firma, c.kunde_name, c.kunde_nr, c.kunde_ort, c.kunde_plz, c.kunde_strasse, ...(c.fahrer || []).map((d) => d.fahrer_name)].some((x) => norm(x).includes(q));
+
+async function viewCustomers() {
+  const [cs, rs] = await Promise.all([DB.all('customers'), DB.all('rentals')]);
+  const cnt = new Map();
+  for (const r of rs) if (r.customer_id) cnt.set(r.customer_id, (cnt.get(r.customer_id) || 0) + 1);
+  app.innerHTML = `<h1>Kunden <span class="mut" style="font-size:16px">${cs.length.toLocaleString('de-DE')}</span></h1>
+    <div class="card"><div class="row">
+      <label>Suche<input id="q" placeholder="Firma, Name, Kunden-Nr., Ort, PLZ oder Fahrer" value="${esc(sessionStorage.kq || '')}"></label>
+    </div>
+    <div class="actions" style="margin:0 0 12px"><a class="btn" href="#/kunde/neu">+ Kunde anlegen</a>
+      <button class="btn sec" id="imp">Kundenstamm importieren (CSV)</button><input type="file" id="impF" accept=".csv,text/csv,text/plain" hidden></div>
+    <div id="list"></div></div>`;
+  const draw = () => {
+    const q = norm($('#q').value); sessionStorage.kq = $('#q').value;
+    let list = q ? cs.filter((c) => kundeMatch(c, q)) : cs.filter((c) => cnt.has(c.id) || c.quelle !== 'import' || (c.fahrer || []).length);
+    list.sort((a, b) => (cnt.get(b.id) || 0) - (cnt.get(a.id) || 0) || kundeLabel(a).localeCompare(kundeLabel(b), 'de'));
+    const total = list.length; list = list.slice(0, 200);
+    $('#list').innerHTML = (!q && cs.length > total ? `<p class="mut">Ohne Suche werden nur Kunden mit Vorgängen, Fahrern oder von Hand angelegte gezeigt. Zum Finden aller ${cs.length.toLocaleString('de-DE')} Kunden oben suchen.</p>` : '')
+      + (list.length ? `<table><tr><th>Kunde</th><th>Kd-Nr.</th><th>Anschrift</th><th>Fahrer</th><th>Vorgänge</th></tr>
+      ${list.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(kundeLabel(c))}</b>${c.gesperrt ? ' <span class="badge bad">gesperrt</span>' : ''}</td>
+        <td>${esc(c.kunde_nr || '')}</td><td>${esc(kundeAdr(c))}</td>
+        <td>${esc((c.fahrer || []).map((d) => d.fahrer_name).join(', '))}</td><td>${cnt.get(c.id) || ''}</td></tr>`).join('')}</table>
+      ${total > list.length ? `<p class="mut">${total - list.length} weitere Treffer. Suche genauer eingeben.</p>` : ''}` : '<p class="mut">Keine Kunden gefunden.</p>');
+    $$('#list tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/kunde/${tr.dataset.id}`));
+  };
+  $('#q').oninput = draw;
+  $('#imp').onclick = () => $('#impF').click();
+  $('#impF').onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      busy(true, 'Datei wird gelesen...');
+      const list = csvToCustomers(parseCsv(decodeCsv(await file.arrayBuffer())));
+      busy(false);
+      if (!list.length) return toast('Keine Kunden in der Datei gefunden', true);
+      if (!confirm(`${list.length.toLocaleString('de-DE')} Kunden in der Datei. Importieren?\n\nVorhandene Kunden mit gleicher Kunden-Nr. werden aktualisiert, ihre Fahrer und Notizen bleiben erhalten.`)) return;
+      busy(true, 'Kunden werden importiert...');
+      const { neu, akt } = await importCustomers(list);
+      busy(false); toast(`${neu} Kunden neu, ${akt} aktualisiert`); route();
+    } catch (err) { busy(false); toast('Import fehlgeschlagen: ' + err.message, true); }
+    e.target.value = '';
+  };
+  draw();
+}
+
+async function viewCustomer(id) {
+  const [cs, rs, vs] = await Promise.all([DB.all('customers'), DB.all('rentals'), vehiclesWithRental()]);
+  const c = id ? cs.find((x) => x.id === id) : { fahrer: [] };
+  if (!c) throw new Error('Kunde nicht gefunden');
+  const fahrer = (c.fahrer || []).map((d) => ({ ...d }));
+  const mine = id ? customerRentals(c, rs).sort((a, b) => b.id - a.id) : [];
+  const vmap = Object.fromEntries(vs.map((v) => [v.id, v]));
+  const inp = (n, l, t = 'text', extra = '') => `<label>${l}<input name="${n}" type="${t}" value="${esc(c[n] || '')}" ${extra}></label>`;
+  const STAT = { reserviert: ['res', 'vorgemerkt'], offen: ['vermietet', 'vermietet'], abgeschlossen: ['', 'abgeschlossen'] };
+  app.innerHTML = `<h1>${id ? esc(kundeLabel(c)) : 'Neuer Kunde'}</h1>
+    ${c.gesperrt ? '<div class="warnbox">Im Kundenstamm ist für diesen Kunden „Auftragsanlage sperren“ gesetzt.</div>' : ''}
+    <form id="f" autocomplete="off" novalidate>
+    <div class="card"><h2>Kundendaten</h2>
+      <div class="row">${inp('kunde_firma', 'Firma')}${inp('kunde_name', 'Name / Ansprechpartner')}${inp('kunde_nr', 'Kunden-Nr.')}</div>
+      <div class="row">${inp('kunde_strasse', 'Straße & Hausnummer')}${inp('kunde_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('kunde_ort', 'Ort')}</div>
+      <div class="row">${inp('kunde_telefon', 'Telefon', 'tel')}${inp('kunde_email', 'E-Mail', 'email')}</div>
+      ${c.kunde_art || c.kundengruppe ? `<p class="mut">Aus Kundenstamm: ${esc([c.kunde_art, c.kundengruppe].filter(Boolean).join(', '))}</p>` : ''}
+      <label>Notizen<textarea name="notizen">${esc(c.notizen || '')}</textarea></label>
+    </div>
+    <div class="card"><h2>Fahrer</h2><div id="drv"></div>
+      <button type="button" class="btn sec small" id="addD">+ Fahrer hinzufügen</button></div>
+    <div class="actions"><button class="btn ok">Speichern</button>${id ? '<button type="button" class="btn bad small" id="delC">Kunde löschen</button>' : ''}</div>
+    </form>
+    ${id ? `<div class="card" style="margin-top:16px"><h2>Fahrzeug für diesen Kunden</h2>
+      <div class="row"><label>Fahrzeug<select id="veh">${vs.filter((v) => v.aktiv !== false).map((v) => `<option value="${v.id}">${esc(v.kennzeichen)} ${esc([v.marke, v.modell].filter(Boolean).join(' '))}${v.rental ? ' (vermietet)' : v.status === 'werkstatt' ? ' (Werkstatt)' : ''}</option>`).join('')}</select></label></div>
+      <div class="actions"><button class="btn" id="goRes">Vormerken</button><button class="btn ok" id="goOut">Jetzt ausgeben (Check-Out)</button></div></div>
+    <div class="card"><h2>Vorgänge</h2>${mine.length ? `<table><tr><th>Nr.</th><th>Fahrzeug</th><th>Fahrer</th><th>Zeitraum</th><th>Status</th></tr>
+      ${mine.map((r) => `<tr class="click" data-r="${r.id}"><td>${r.id}</td><td><b>${esc(vmap[r.vehicle_id]?.kennzeichen || '-')}</b></td><td>${esc(r.fahrer_name || '')}</td>
+        <td>${fmtDT(r.start_at)}<br><span class="mut">bis ${fmtDT(r.status === 'abgeschlossen' ? r.in_at : r.geplant_bis) || 'offen'}</span></td>
+        <td><span class="badge ${STAT[r.status]?.[0] || ''}">${STAT[r.status]?.[1] || r.status}</span></td></tr>`).join('')}</table>` : '<p class="mut">Noch keine Vorgänge.</p>'}</div>` : ''}`;
+
+  const f = $('#f');
+  const FL = { fahrer_name: 'Name *', fahrer_geburtsdatum: 'Geburtsdatum', fahrer_telefon: 'Telefon', fahrer_strasse: 'Straße & Hausnummer', fahrer_plz: 'PLZ', fahrer_ort: 'Ort',
+    fuehrerschein_nr: 'Führerschein-Nr.', fuehrerschein_klasse: 'Führerscheinklasse', fuehrerschein_datum: 'FS ausgestellt am', ausweis_nr: 'Ausweis-Nr.' };
+  const DT = new Set(['fahrer_geburtsdatum', 'fuehrerschein_datum']);
+  const drawD = () => {
+    $('#drv').innerHTML = fahrer.length ? fahrer.map((d, i) => `<div class="card" style="background:#f7f9fc;margin-bottom:10px" data-i="${i}">
+      <div class="row">${F_FIELDS.slice(0, 3).map((k) => `<label>${FL[k]}<input data-k="${k}" type="${DT.has(k) ? 'date' : 'text'}" value="${esc(d[k] || '')}"></label>`).join('')}</div>
+      <div class="row">${F_FIELDS.slice(3, 6).map((k) => `<label>${FL[k]}<input data-k="${k}" value="${esc(d[k] || '')}"></label>`).join('')}</div>
+      <div class="row">${F_FIELDS.slice(6).map((k) => `<label>${FL[k]}<input data-k="${k}" type="${DT.has(k) ? 'date' : 'text'}" value="${esc(d[k] || '')}"></label>`).join('')}</div>
+      <button type="button" class="btn bad small" data-del="${i}">Fahrer entfernen</button></div>`).join('') : '<p class="mut">Noch keine Fahrer hinterlegt.</p>';
+    $$('#drv [data-i]').forEach((box) => $$('input[data-k]', box).forEach((el) => el.oninput = () => { fahrer[Number(box.dataset.i)][el.dataset.k] = el.value; }));
+    $$('#drv [data-del]').forEach((b) => b.onclick = () => { fahrer.splice(Number(b.dataset.del), 1); drawD(); });
+  };
+  drawD();
+  $('#addD').onclick = () => { fahrer.push({}); drawD(); $$('#drv [data-k="fahrer_name"]').pop().focus(); };
+
+  const save = async () => {
+    const fd = Object.fromEntries(new FormData(f));
+    if (!norm(fd.kunde_firma) && !norm(fd.kunde_name)) { toast('Firma oder Name eintragen', true); return null; }
+    const dup = cs.find((x) => x.id !== id && custKey(x) === custKey(fd) && (!fd.kunde_nr || !x.kunde_nr || norm(x.kunde_nr) === norm(fd.kunde_nr)));
+    if (dup && !confirm(`Es gibt schon einen Kunden „${kundeLabel(dup)}“${dup.kunde_nr ? ' (Kd-Nr. ' + dup.kunde_nr + ')' : ''}. Trotzdem zusätzlich speichern?`)) return null;
+    const n = { ...c, created_at: c.created_at || new Date().toISOString() };
+    for (const k of [...K_FIELDS, 'notizen']) { const v = (fd[k] || '').trim(); if (v) n[k] = v; else delete n[k]; }
+    n.fahrer = fahrer.map((d) => Object.fromEntries(Object.entries(d).filter(([, v]) => String(v || '').trim()))).filter((d) => d.fahrer_name);
+    if (fahrer.some((d) => !d.fahrer_name && Object.values(d).some((v) => String(v || '').trim())) && !confirm('Ein Fahrer ohne Namen wird nicht gespeichert. Weiter?')) return null;
+    return DB.put('customers', n);
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const nid = await save(); if (nid == null) return;
+    toast('Kunde gespeichert');
+    if (!id) location.hash = `#/kunde/${nid}`; else route();
+  };
+  if (!id) return;
+  $('#delC').onclick = async () => {
+    if (!confirm(`Kunde „${kundeLabel(c)}“ löschen?${mine.length ? `\n\nDie ${mine.length} Vorgänge bleiben mit ihren Kundendaten erhalten.` : ''}`)) return;
+    await DB.del('customers', id); toast('Kunde gelöscht'); location.hash = '#/kunden';
+  };
+  const go = async (mode) => { const nid = await save(); if (nid == null) return; location.hash = `#/checkout/${$('#veh').value}?kunde=${nid}${mode ? '&mode=' + mode : ''}`; };
+  $('#goRes').onclick = () => go('vormerken');
+  $('#goOut').onclick = () => go('');
+  $$('[data-r]').forEach((tr) => tr.onclick = () => (location.hash = `#/vorgang/${tr.dataset.r}`));
 }
 
 // ================= Einstellungen =================
@@ -1235,7 +1620,7 @@ async function viewSettings() {
   $('#bkExp').onclick = async () => {
     busy(true, 'Sicherung wird erstellt...');
     const data = { app: 'fricke-leihwagen', version: 1, erstellt: new Date().toISOString(),
-      vehicles: await DB.all('vehicles'), rentals: await DB.all('rentals'), photos: await DB.all('photos'), settings: await DB.get('kv', 'settings') || {} };
+      vehicles: await DB.all('vehicles'), customers: await DB.all('customers'), rentals: await DB.all('rentals'), photos: await DB.all('photos'), settings: await DB.get('kv', 'settings') || {} };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
     const name = `Leihwagen-Sicherung_${new Date().toISOString().slice(0, 10)}.json`;
     busy(false);
@@ -1252,9 +1637,11 @@ async function viewSettings() {
     if (!confirm(`Sicherung vom ${fmtDT(data.erstellt)} einspielen? Alle aktuellen Daten auf diesem Tablet werden ERSETZT.`)) return;
     busy(true, 'Sicherung wird eingespielt...');
     try {
-      await DB.tx(['vehicles', 'rentals', 'photos', 'kv'], 'readwrite', (t) => {
-        for (const s of ['vehicles', 'rentals', 'photos']) { const os = t.objectStore(s); os.clear(); (data[s] || []).forEach((x) => os.put(x)); }
+      if (!data.customers) data.customers = deriveCustomers(data.rentals || []);
+      await DB.tx(['vehicles', 'rentals', 'photos', 'customers', 'kv'], 'readwrite', (t) => {
+        for (const s of ['vehicles', 'rentals', 'photos', 'customers']) { const os = t.objectStore(s); os.clear(); (data[s] || []).forEach((x) => os.put(x)); }
         t.objectStore('kv').put(data.settings || {}, 'settings');
+        t.objectStore('kv').put(true, 'customers_init');
       });
       busy(false); toast('Sicherung eingespielt'); viewSettings();
     } catch (err) { busy(false); toast('Fehler: ' + err.message, true); }
