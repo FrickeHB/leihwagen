@@ -690,7 +690,7 @@ async function vehiclesWithRental() {
 
 // ================= Kunden =================
 const K_FIELDS = ['kunde_firma', 'kunde_name', 'kunde_strasse', 'kunde_plz', 'kunde_ort', 'kunde_telefon', 'kunde_email', 'kunde_nr'];
-const F_FIELDS = ['fahrer_name', 'fahrer_geburtsdatum', 'fahrer_strasse', 'fahrer_plz', 'fahrer_ort', 'fahrer_telefon', 'fuehrerschein_nr', 'fuehrerschein_klasse', 'fuehrerschein_datum', 'ausweis_nr'];
+const F_FIELDS = ['fahrer_name', 'fahrer_geburtsdatum', 'fahrer_strasse', 'fahrer_plz', 'fahrer_ort', 'fahrer_telefon', 'fuehrerschein_nr', 'fuehrerschein_klasse', 'fuehrerschein_datum'];
 const norm = (x) => String(x || '').trim().toLowerCase();
 const custKey = (c) => norm(c.kunde_firma) + '|' + norm(c.kunde_name);
 // Abgleich: Kunden-Nr., sonst Firma, sonst Name
@@ -1151,7 +1151,6 @@ async function viewCheckout(vehicleId, q = {}) {
       <div class="row">${inp('fahrer_name', '<span id="lFahrer">Name Fahrer *</span>')}${inp('fahrer_geburtsdatum', 'Geburtsdatum', 'date')}${inp('fahrer_telefon', 'Telefon Fahrer', 'tel')}</div>
       <div class="row">${inp('fahrer_strasse', 'Straße & Hausnummer')}${inp('fahrer_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('fahrer_ort', 'Ort')}</div>
       <div class="row">${inp('fuehrerschein_nr', 'Führerschein-Nr.')}${inp('fuehrerschein_klasse', 'Führerscheinklasse', 'text', 'placeholder="z.B. B, C, CE"')}${inp('fuehrerschein_datum', 'ausgestellt am', 'date')}</div>
-      <div class="row">${inp('ausweis_nr', 'Ausweis-Nr.')}</div>
       <div class="no-buero"><label>Führerschein (Vorder- und Rückseite)</label><div class="photos" id="phFs"></div>
       <label style="margin-top:12px">Personalausweis (Vorder- und Rückseite, nur mit Zustimmung)</label><div class="photos" id="phAw"></div></div>
       <p class="mut only-buero">Fotos von Führerschein und Ausweis werden bei der Ausgabe am Tablet gemacht.</p>
@@ -1729,7 +1728,7 @@ async function viewCustomer(id) {
     toast(c.favorit ? 'Als Favorit markiert' : 'Favorit entfernt');
   };
   const FL = { fahrer_name: 'Name *', fahrer_geburtsdatum: 'Geburtsdatum', fahrer_telefon: 'Telefon', fahrer_strasse: 'Straße & Hausnummer', fahrer_plz: 'PLZ', fahrer_ort: 'Ort',
-    fuehrerschein_nr: 'Führerschein-Nr.', fuehrerschein_klasse: 'Führerscheinklasse', fuehrerschein_datum: 'FS ausgestellt am', ausweis_nr: 'Ausweis-Nr.' };
+    fuehrerschein_nr: 'Führerschein-Nr.', fuehrerschein_klasse: 'Führerscheinklasse', fuehrerschein_datum: 'FS ausgestellt am' };
   const DT = new Set(['fahrer_geburtsdatum', 'fuehrerschein_datum']);
   const drawD = () => {
     $('#drv').innerHTML = fahrer.length ? fahrer.map((d, i) => `<div class="card" style="background:#f7f9fc;margin-bottom:10px" data-i="${i}">
