@@ -910,7 +910,9 @@ async function buildPdf(r) {
 
   y = Math.max(y + 60, 455);
   sigBlock(L, y, 225, r.out_signatur, fmtDT(r.start_at), 'Datum, Unterschrift Kunde/Fahrer', 'FAHRZEUG - AUSGABE');
-  if (r.schluessel_bereit && !r.out_signatur) { font(8, 'bold'); T('Schlüssel bereitgelegt,', L + 4, y - 40); font(8); T('Übergabe ohne Mitarbeiter, ohne Unterschrift', L + 4, y - 30); }
+  // Statt Unterschrift: Vermerk über Übergabe/Rückgabe ohne Mitarbeiter
+  const ohneVermerk = (titel, text) => { font(7.5, 'bold'); T(titel, L + 4, y - 50, { w: 217 }); font(7); T(text, L + 4, y - 41, { w: 217 }); };
+  if (r.schluessel_bereit && !r.out_signatur) ohneVermerk('Übergabe ohne Mitarbeiter (Schlüssel bereitgelegt)', 'Das Fahrzeug wurde ohne Mitarbeiter übergeben und gilt mit der Abholung im oben beschriebenen Zustand als angenommen.');
   sigBlock(L + 245, y, W - 245, r.out_sig_vermieter, r.out_mitarbeiter || '', 'Unterschrift Vermieter', 'FAHRZEUG - AUSGABE');
 
   y += 42;
@@ -939,7 +941,7 @@ async function buildPdf(r) {
 
   y = Math.max(l2 + 80, 720);
   sigBlock(L, y, 225, done ? r.in_signatur : null, done ? fmtDT(r.in_at) : '', 'Datum, Unterschrift Kunde/Fahrer', 'FAHRZEUG - RÜCKNAHME');
-  if (done && r.in_schluessel && !r.in_signatur) { font(8, 'bold'); T('Schlüssel abgegeben,', L + 4, y - 40); font(8); T('Rückgabe ohne Mitarbeiter, ohne Unterschrift', L + 4, y - 30); }
+  if (done && r.in_schluessel && !r.in_signatur) ohneVermerk('Rückgabe ohne Mitarbeiter (Schlüssel abgegeben)', 'Das Fahrzeug wurde ohne Mitarbeiter zurückgegeben und von uns im oben beschriebenen Zustand angenommen.');
   sigBlock(L + 245, y, W - 245, done ? r.in_sig_vermieter : null, done ? (r.in_mitarbeiter || '') : '', 'Unterschrift Vermieter', 'FAHRZEUG - RÜCKNAHME');
 
   // ---------- Anlage Fotos ----------
