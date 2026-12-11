@@ -1091,7 +1091,7 @@ async function viewOverview() {
       return `<div class="card veh ${v.status} ${overdue ? 'overdue' : ''}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="plate">${esc(v.kennzeichen)}</span>
           <span class="badge ${overdue ? 'overdue' : v.status}">${overdue ? 'überfällig' : STATUS[v.status] || v.status}</span></div>
-        <div class="mut">${esc([v.kraftstoff, fmtKm(v.km_stand)].filter(Boolean).join(', '))}</div>
+        <div class="mut">${fmtKm(v.km_stand)}</div>
         ${r ? `<div class="mut">Mieter: <b style="color:#1b2430">${esc(r.kunde_firma || r.kunde_name)}</b>${r.fahrer_name ? `<br>Fahrer: ${esc(r.fahrer_name)}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}` : ''}
           <br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
         ${v.res.map((x) => { const due = new Date(x.start_at) < endOfDay; return `<div class="resv ${due ? 'due' : ''}"><span class="badge res">vorgemerkt</span> <a href="#/vorgang/${x.id}"><b>${esc(kundeLabel(x))}</b></a>${x.fahrer_name ? ', ' + esc(x.fahrer_name) : ''}
