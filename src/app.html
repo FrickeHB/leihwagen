@@ -244,6 +244,26 @@ const Sync = {
     const b64 = (await Sync.req(c, 'GET', `/repos/${c.repo}/git/blobs/${rem.files[path]}`)).content.replace(/\s/g, '');
     return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))));
   },
+  // Kundenänderungen vom Büro-PC (kunden-aenderungen.json) feldweise übernehmen
+  async importCustomerEdits(list) {
+    const all = await DB.all('customers');
+    let n = 0;
+    DB.silent = true;
+    try {
+      for (const e of list) {
+        n++;
+        if (e.op === 'del') { if (e.customer_id) await DB.del('customers', e.customer_id); continue; }
+        const cur = e.customer_id ? all.find((x) => x.id === e.customer_id) : findCustomer(all, e.neu);
+        if (e.customer_id && !cur) continue;   // am Tablet inzwischen gelöscht
+        const m = mergeCustomerEdit(cur || { fahrer: [], created_at: e.geaendert }, e.customer_id ? e.base : { fahrer: [] }, e.neu);
+        delete m.buero_pending; delete m.buero_neu;
+        if (!cur) delete m.id;
+        const id = await DB.put('customers', m);
+        if (!cur) all.push({ ...m, id });
+      }
+    } finally { DB.silent = false; }
+    return n;
+  },
   // Vormerkungen vom Büro-PC (vormerkungen.json) als normale Vormerkungen übernehmen
   async importPending(list) {
     const rs = await DB.all('rentals');
@@ -318,7 +338,11 @@ const Sync = {
         throw new Error('In GitHub liegt ein anderer Stand. Bitte auf der Übersicht entscheiden.');
       }
       // Vormerkungen vom Büro-PC zuerst übernehmen, sie landen dann mit in dieser Sicherung
-      let pending = 0;
+      let pending = 0, kunden = 0;
+      if (rem.files['kunden-aenderungen.json']) {
+        kunden = await Sync.importCustomerEdits(await Sync.getJson(c, rem, 'kunden-aenderungen.json'));
+        entries0.push({ path: 'kunden-aenderungen.json', mode: '100644', type: 'blob', sha: null });
+      }
       if (rem.files['vormerkungen.json']) {
         pending = await Sync.importPending(await Sync.getJson(c, rem, 'vormerkungen.json'));
         entries0.push({ path: 'vormerkungen.json', mode: '100644', type: 'blob', sha: null });
@@ -373,7 +397,7 @@ const Sync = {
       await Sync.req(c, 'PATCH', `/repos/${c.repo}/git/refs/heads/${rem.branch}`, { sha: commit.sha });
       Sync.conflict = null; Sync.retries = 0;
       await Sync.setState({ commit: commit.sha, datenSha: d.sha, at: now, dirty: false, error: null });
-      if (pending) { toast(`${pending} Vormerkung${pending > 1 ? 'en' : ''} vom Büro übernommen`); Sync.pendingImported = true; }
+      if (pending || kunden) { toast([pending && `${pending} Vormerkung${pending > 1 ? 'en' : ''}`, kunden && `${kunden} Kundenänderung${kunden > 1 ? 'en' : ''}`].filter(Boolean).join(' und ') + ' vom Büro übernommen'); Sync.pendingImported = true; }
     } catch (e) {
       // Büro-PC hat gleichzeitig geschrieben: einfach nochmal
       if (e.status === 422 && (Sync.retries = (Sync.retries || 0) + 1) <= 3) Sync.again = true;
@@ -451,7 +475,7 @@ const Sync = {
       }
       if (Sync.changed(rem, st)) { Sync.conflict = { sha: rem.sha, date: rem.date }; Sync.refreshBanner(); return; }
       const cloud = rem.files['cloud-hochgeladen.json'];
-      if (st.dirty || !rem.files['daten.json'] || rem.files['vormerkungen.json'] || (cloud && cloud !== st.cloudSha)) await Sync.up();
+      if (st.dirty || !rem.files['daten.json'] || rem.files['vormerkungen.json'] || rem.files['kunden-aenderungen.json'] || (cloud && cloud !== st.cloudSha)) await Sync.up();
     } catch (e) { await Sync.setState({ error: e.message, errorAt: new Date().toISOString() }); Sync.refreshBanner(); }
   },
   refreshBanner() { if ((location.hash || '#/') === '#/' || location.hash === '') route(); },
@@ -481,7 +505,12 @@ const Buero = {
         await Buero.applyPending(pSha ? await Sync.getJson(c, rem, 'vormerkungen.json') : []);
         changed = true;
       }
-      await Buero.setInfo({ pendingSha: pSha, geladen: new Date().toISOString(), error: null });
+      const kSha = rem.files['kunden-aenderungen.json'] || null;
+      if (kSha && (changed || kSha !== (await Buero.info()).kundenSha)) {
+        await Buero.applyCustomerPending(await Sync.getJson(c, rem, 'kunden-aenderungen.json'));
+        changed = true;
+      }
+      await Buero.setInfo({ pendingSha: pSha, kundenSha: kSha, geladen: new Date().toISOString(), error: null });
     } catch (e) {
       await Buero.setInfo({ error: e.message });
       if (show) toast(e.message, true);
@@ -501,30 +530,69 @@ const Buero = {
     });
   },
   // Vormerkung speichern (entry) oder löschen (entry = null). neu = darf noch nicht in der Datei stehen
-  async write(id, entry, neu) {
+  // Eine Übergabe-Datei im Repo ändern (mutate bekommt die Liste, gibt die neue zurück oder wirft). Gibt {list, sha} zurück.
+  async updateFile(path, mutate, message) {
     const c = await Sync.cfg();
     if (!c) throw new Error('GitHub ist noch nicht eingerichtet (Einstellungen)');
-    const path = 'vormerkungen.json';
     for (let i = 0; i < 4; i++) {
       const rem = await Sync.remote(c);
-      const list = rem.files[path] ? await Sync.getJson(c, rem, path) : [];
+      const list = mutate(rem.files[path] ? await Sync.getJson(c, rem, path) : []);
+      const sha = list.length ? (await Sync.req(c, 'POST', `/repos/${c.repo}/git/blobs`, { content: JSON.stringify(list, null, 1), encoding: 'utf-8' })).sha : null;
+      if (!sha && !rem.files[path]) return { list, sha };
+      const tree = await Sync.req(c, 'POST', `/repos/${c.repo}/git/trees`, { base_tree: rem.treeSha, tree: [{ path, mode: '100644', type: 'blob', sha }] });
+      const commit = await Sync.req(c, 'POST', `/repos/${c.repo}/git/commits`, { message, tree: tree.sha, parents: [rem.sha] });
+      try { await Sync.req(c, 'PATCH', `/repos/${c.repo}/git/refs/heads/${rem.branch}`, { sha: commit.sha }); }
+      catch (e) { if (e.status === 422) continue; throw e; }
+      return { list, sha };
+    }
+    throw new Error('GitHub war gerade beschäftigt. Bitte nochmal versuchen.');
+  },
+  // Vormerkung speichern (entry) oder löschen (entry = null). neu = darf noch nicht in der Datei stehen
+  async write(id, entry, neu) {
+    const { list, sha } = await Buero.updateFile('vormerkungen.json', (list) => {
       const idx = list.findIndex((x) => x.id === id);
       if (idx < 0 && !neu) {
         Buero.refresh();
         throw new Error('Das Tablet hat diese Vormerkung schon übernommen. Ändern oder löschen geht jetzt nur noch am Tablet.');
       }
       if (entry) { if (idx >= 0) list[idx] = entry; else list.push(entry); } else list.splice(idx, 1);
-      const sha = list.length ? (await Sync.req(c, 'POST', `/repos/${c.repo}/git/blobs`, { content: JSON.stringify(list, null, 1), encoding: 'utf-8' })).sha : null;
-      if (!sha && !rem.files[path]) return;
-      const tree = await Sync.req(c, 'POST', `/repos/${c.repo}/git/trees`, { base_tree: rem.treeSha, tree: [{ path, mode: '100644', type: 'blob', sha }] });
-      const commit = await Sync.req(c, 'POST', `/repos/${c.repo}/git/commits`, { message: `Büro: Vormerkung ${id} ${entry ? 'gespeichert' : 'gelöscht'}`, tree: tree.sha, parents: [rem.sha] });
-      try { await Sync.req(c, 'PATCH', `/repos/${c.repo}/git/refs/heads/${rem.branch}`, { sha: commit.sha }); }
-      catch (e) { if (e.status === 422) continue; throw e; }
-      await Buero.applyPending(list);
-      await Buero.setInfo({ pendingSha: sha });
-      return;
+      return list;
+    }, `Büro: Vormerkung ${id} ${entry ? 'gespeichert' : 'gelöscht'}`);
+    await Buero.applyPending(list);
+    await Buero.setInfo({ pendingSha: sha });
+  },
+  // Kunde ändern/anlegen (neu = neuer Stand) oder löschen (neu = null). cur = Kunde vor der Änderung (fehlt bei neuem Kunden)
+  async saveCustomer(cur, neu) {
+    const key = cur?.id ?? Date.now();
+    const realId = cur && !cur.buero_neu ? cur.id : null;
+    const now = new Date().toISOString();
+    const { list, sha } = await Buero.updateFile('kunden-aenderungen.json', (list) => {
+      const i = list.findIndex((e) => e.key === key);
+      if (!neu) {
+        if (i >= 0 && list[i].customer_id == null) list.splice(i, 1);
+        else { const e = { key, customer_id: realId, op: 'del', geaendert: now }; if (i >= 0) list[i] = e; else list.push(e); }
+        return list;
+      }
+      const base = i >= 0 && list[i].op === 'put' ? list[i].base : (cur ? custData(cur) : { fahrer: [] });
+      const e = { key, customer_id: realId, op: 'put', base, neu: custData(neu), geaendert: now };
+      if (i >= 0) list[i] = e; else list.push(e);
+      return list;
+    }, `Büro: Kunde ${key} ${neu ? 'gespeichert' : 'gelöscht'}`);
+    if (!neu) await DB.del('customers', key);
+    await Buero.applyCustomerPending(list);
+    await Buero.setInfo({ kundenSha: sha });
+    return key;
+  },
+  // Offene Kundenänderungen vom PC in die lokale Ansicht übernehmen
+  async applyCustomerPending(list) {
+    for (const e of list) {
+      if (e.op === 'del') { if (e.customer_id) await DB.del('customers', e.customer_id); continue; }
+      const cur = await DB.get('customers', e.customer_id ?? e.key);
+      const m = mergeCustomerEdit(cur || { fahrer: [], created_at: e.geaendert }, cur ? e.base : { fahrer: [] }, e.neu);
+      m.id = cur?.id ?? e.key; m.buero_pending = true;
+      if (e.customer_id == null) m.buero_neu = true;
+      await DB.put('customers', m);
     }
-    throw new Error('GitHub war gerade beschäftigt. Bitte nochmal versuchen.');
   },
 };
 window.addEventListener('online', () => (Buero.on ? Buero.refresh() : Sync.check()));
@@ -690,7 +758,7 @@ async function vehiclesWithRental() {
 
 // ================= Kunden =================
 const K_FIELDS = ['kunde_firma', 'kunde_name', 'kunde_strasse', 'kunde_plz', 'kunde_ort', 'kunde_telefon', 'kunde_email', 'kunde_nr'];
-const F_FIELDS = ['fahrer_name', 'fahrer_geburtsdatum', 'fahrer_strasse', 'fahrer_plz', 'fahrer_ort', 'fahrer_telefon', 'fuehrerschein_nr', 'fuehrerschein_klasse', 'fuehrerschein_datum'];
+const F_FIELDS = ['fahrer_name', 'fahrer_telefon', 'fuehrerschein_nr', 'fuehrerschein_klasse', 'fuehrerschein_datum'];
 const norm = (x) => String(x || '').trim().toLowerCase();
 const custKey = (c) => norm(c.kunde_firma) + '|' + norm(c.kunde_name);
 // Abgleich: Kunden-Nr., sonst Firma, sonst Name
@@ -735,6 +803,29 @@ async function migrateCustomers() {
     if (list.length) await DB.tx(['customers'], 'readwrite', (t) => { const os = t.objectStore('customers'); list.forEach((c) => os.add(c)); });
   }
   await DB.put('kv', true, 'customers_init');
+}
+// Kundenänderung feldweise anwenden: nur was sich zwischen base und neu geändert hat, Fahrer nach Namen
+const CUST_FIELDS = [...K_FIELDS, 'notizen', 'favorit'];
+function custData(c) {
+  const o = { fahrer: (c.fahrer || []).map((d) => ({ ...d })) };
+  for (const f of CUST_FIELDS) if (c[f] != null && c[f] !== '' && c[f] !== false) o[f] = c[f];
+  return o;
+}
+function mergeCustomerEdit(cur, base, neu) {
+  const c = { ...cur, fahrer: (cur.fahrer || []).map((d) => ({ ...d })) };
+  const val = (x) => (x == null || x === false ? '' : x);
+  for (const f of CUST_FIELDS) if (val(neu[f]) !== val(base[f])) { if (val(neu[f]) === '') delete c[f]; else c[f] = neu[f]; }
+  const bd = new Map((base.fahrer || []).map((d) => [norm(d.fahrer_name), d]));
+  const nd = new Map((neu.fahrer || []).map((d) => [norm(d.fahrer_name), d]));
+  for (const k of bd.keys()) if (!nd.has(k)) c.fahrer = c.fahrer.filter((d) => norm(d.fahrer_name) !== k);
+  for (const [k, d] of nd) {
+    const b = bd.get(k) || {};
+    let t = c.fahrer.find((x) => norm(x.fahrer_name) === k);
+    if (!t) { t = {}; c.fahrer.push(t); }
+    for (const f of F_FIELDS) if (val(d[f]) !== val(b[f])) { if (val(d[f]) === '') delete t[f]; else t[f] = d[f]; }
+    if (!t.fahrer_name) t.fahrer_name = d.fahrer_name;
+  }
+  return c;
 }
 const customerRentals = (c, rentals) => rentals.filter((r) => r.customer_id === c.id || (!r.customer_id && custKey(r) === custKey(c)));
 
@@ -1147,9 +1238,8 @@ async function viewCheckout(vehicleId, q = {}) {
     </div>
     <div class="card"><h2>Fahrer</h2>
       <div id="fChips"></div>
-      <label class="check"><input type="checkbox" id="same"> Fahrer ist der Kunde (Name/Adresse übernehmen)</label><br>
-      <div class="row">${inp('fahrer_name', '<span id="lFahrer">Name Fahrer *</span>')}${inp('fahrer_geburtsdatum', 'Geburtsdatum', 'date')}${inp('fahrer_telefon', 'Telefon Fahrer', 'tel')}</div>
-      <div class="row">${inp('fahrer_strasse', 'Straße & Hausnummer')}${inp('fahrer_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('fahrer_ort', 'Ort')}</div>
+      <label class="check"><input type="checkbox" id="same"> Fahrer ist der Kunde (Name/Telefon übernehmen)</label><br>
+      <div class="row">${inp('fahrer_name', '<span id="lFahrer">Name Fahrer *</span>')}${inp('fahrer_telefon', 'Telefon Fahrer', 'tel')}</div>
       <div class="row">${inp('fuehrerschein_nr', 'Führerschein-Nr.')}${inp('fuehrerschein_klasse', 'Führerscheinklasse', 'text', 'placeholder="z.B. B, C, CE"')}${inp('fuehrerschein_datum', 'ausgestellt am', 'date')}</div>
       <div class="no-buero"><label>Führerschein (Vorder- und Rückseite)</label><div class="photos" id="phFs"></div>
       <label style="margin-top:12px">Personalausweis (Vorder- und Rückseite, nur mit Zustimmung)</label><div class="photos" id="phAw"></div></div>
@@ -1237,8 +1327,7 @@ async function viewCheckout(vehicleId, q = {}) {
 
   $('#same').onchange = (e) => {
     if (!e.target.checked) return;
-    f.fahrer_name.value = f.kunde_name.value; f.fahrer_strasse.value = f.kunde_strasse.value;
-    f.fahrer_plz.value = f.kunde_plz.value; f.fahrer_ort.value = f.kunde_ort.value; f.fahrer_telefon.value = f.kunde_telefon.value;
+    f.fahrer_name.value = f.kunde_name.value; f.fahrer_telefon.value = f.kunde_telefon.value;
   };
 
   // Kundenauswahl aus dem Kundenstamm, danach Fahrer antippen
@@ -1643,8 +1732,8 @@ async function viewCustomers() {
       <label>Suche<input id="q" placeholder="Firma, Name, Kunden-Nr., Ort, PLZ oder Fahrer" value="${esc(sessionStorage.kq || '')}"></label>
     </div>
     <label class="check" style="margin-bottom:12px"><input type="checkbox" id="onlyFav" ${sessionStorage.kfav === '1' ? 'checked' : ''}> nur Favoriten ★</label>
-    <div class="actions no-buero" style="margin:0 0 12px"><a class="btn" href="#/kunde/neu">+ Kunde anlegen</a>
-      <button class="btn sec" id="imp">Kundenstamm importieren (CSV)</button><input type="file" id="impF" accept=".csv,text/csv,text/plain" hidden></div>
+    <div class="actions" style="margin:0 0 12px"><a class="btn" href="#/kunde/neu">+ Kunde anlegen</a>
+      <button class="btn sec no-buero" id="imp">Kundenstamm importieren (CSV)</button><input type="file" id="impF" accept=".csv,text/csv,text/plain" hidden></div>
     <div id="list"></div></div>`;
   const draw = () => {
     const q = norm($('#q').value); sessionStorage.kq = $('#q').value;
@@ -1655,15 +1744,20 @@ async function viewCustomers() {
     const total = list.length; list = list.slice(0, 200);
     $('#list').innerHTML = (!q && cs.length > total ? `<p class="mut">Ohne Suche werden nur Kunden mit Vorgängen, Fahrern oder von Hand angelegte gezeigt. Zum Finden aller ${cs.length.toLocaleString('de-DE')} Kunden oben suchen.</p>` : '')
       + (list.length ? `<table><tr><th></th><th>Kunde</th><th>Kd-Nr.</th><th>Anschrift</th><th>Fahrer</th><th>Vorgänge</th></tr>
-      ${list.map((c) => `<tr class="click" data-id="${c.id}"><td style="width:40px"><button type="button" class="star ${c.favorit ? 'on' : ''}" data-fav="${c.id}" title="Favorit">${c.favorit ? '★' : '☆'}</button></td><td><b>${esc(kundeLabel(c))}</b>${c.gesperrt ? ' <span class="badge bad">gesperrt</span>' : ''}</td>
+      ${list.map((c) => `<tr class="click" data-id="${c.id}"><td style="width:40px"><button type="button" class="star ${c.favorit ? 'on' : ''}" data-fav="${c.id}" title="Favorit">${c.favorit ? '★' : '☆'}</button></td><td><b>${esc(kundeLabel(c))}</b>${c.gesperrt ? ' <span class="badge bad">gesperrt</span>' : ''}${c.buero_pending ? ' <span class="badge res">noch nicht am Tablet</span>' : ''}</td>
         <td>${esc(c.kunde_nr || '')}</td><td>${esc(kundeAdr(c))}</td>
         <td>${esc((c.fahrer || []).map((d) => d.fahrer_name).join(', '))}</td><td>${cnt.get(c.id) || ''}</td></tr>`).join('')}</table>
       ${total > list.length ? `<p class="mut">${total - list.length} weitere Treffer. Suche genauer eingeben.</p>` : ''}` : '<p class="mut">Keine Kunden gefunden.</p>');
     $$('#list tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/kunde/${tr.dataset.id}`));
     $$('#list [data-fav]').forEach((b) => b.onclick = async (e) => {
       e.stopPropagation();
-      if (Buero.on) return;
       const c = cs.find((x) => x.id === Number(b.dataset.fav));
+      if (Buero.on) {
+        busy(true, 'Wird an GitHub gesendet...');
+        try { const n = { ...c }; if (n.favorit) delete n.favorit; else n.favorit = true; await Buero.saveCustomer(c, n); Object.assign(c, await DB.get('customers', c.id)); if (!n.favorit) delete c.favorit; }
+        catch (err) { toast(err.message, true); }
+        busy(false); draw(); return;
+      }
       if (c.favorit) delete c.favorit; else c.favorit = true;
       await DB.put('customers', c); draw();
     });
@@ -1688,7 +1782,6 @@ async function viewCustomers() {
 }
 
 async function viewCustomer(id) {
-  if (Buero.on && !id) { location.hash = '#/kunden'; return; }
   const [cs, rs, vs] = await Promise.all([DB.all('customers'), DB.all('rentals'), vehiclesWithRental()]);
   const c = id ? cs.find((x) => x.id === id) : { fahrer: [] };
   if (!c) throw new Error('Kunde nicht gefunden');
@@ -1699,7 +1792,8 @@ async function viewCustomer(id) {
   const STAT = { reserviert: ['res', 'vorgemerkt'], offen: ['vermietet', 'vermietet'], abgeschlossen: ['', 'abgeschlossen'] };
   app.innerHTML = `<h1>${id ? `<button type="button" class="star ${c.favorit ? 'on' : ''}" id="favBtn" title="Favorit">${c.favorit ? '★' : '☆'}</button> ` + esc(kundeLabel(c)) : 'Neuer Kunde'}</h1>
     ${c.gesperrt ? '<div class="warnbox">Im Kundenstamm ist für diesen Kunden „Auftragsanlage sperren“ gesetzt.</div>' : ''}
-    <form id="f" autocomplete="off" novalidate><fieldset ${Buero.on ? 'disabled' : ''} style="border:0;padding:0;margin:0;min-width:0">
+    ${c.buero_pending ? '<div class="status-line" style="margin-bottom:16px">Änderung vom Büro, noch nicht am Tablet. Das Tablet übernimmt sie bei der nächsten Verbindung.</div>' : ''}
+    <form id="f" autocomplete="off" novalidate><fieldset style="border:0;padding:0;margin:0;min-width:0">
     <div class="card"><h2>Kundendaten</h2>
       <div class="row">${inp('kunde_firma', 'Firma')}${inp('kunde_name', 'Name / Ansprechpartner')}${inp('kunde_nr', 'Kunden-Nr.')}</div>
       <div class="row">${inp('kunde_strasse', 'Straße & Hausnummer')}${inp('kunde_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('kunde_ort', 'Ort')}</div>
@@ -1709,7 +1803,7 @@ async function viewCustomer(id) {
     </div>
     <div class="card"><h2>Fahrer</h2><div id="drv"></div>
       <button type="button" class="btn sec small" id="addD">+ Fahrer hinzufügen</button></div>
-    <div class="actions no-buero"><button class="btn ok">Speichern</button>${id ? '<button type="button" class="btn bad small" id="delC">Kunde löschen</button>' : ''}</div>
+    <div class="actions"><button class="btn ok">Speichern</button>${id ? '<button type="button" class="btn bad small" id="delC">Kunde löschen</button>' : ''}</div>
     </fieldset></form>
     ${id ? `<div class="card" style="margin-top:16px"><h2>Fahrzeug für diesen Kunden</h2>
       <div class="row"><label>Fahrzeug<select id="veh">${vs.filter((v) => v.aktiv !== false).map((v) => `<option value="${v.id}">${esc(v.kennzeichen)} ${esc([v.marke, v.modell].filter(Boolean).join(' '))}${v.rental ? ' (vermietet)' : v.status === 'werkstatt' ? ' (Werkstatt)' : ''}</option>`).join('')}</select></label></div>
@@ -1721,20 +1815,25 @@ async function viewCustomer(id) {
 
   const f = $('#f');
   if ($('#favBtn')) $('#favBtn').onclick = async () => {
-    if (Buero.on) return;
+    if (Buero.on) {
+      const cur = await DB.get('customers', id), n = { ...cur };
+      if (n.favorit) delete n.favorit; else n.favorit = true;
+      busy(true, 'Wird an GitHub gesendet...');
+      try { await Buero.saveCustomer(cur, n); toast(n.favorit ? 'Als Favorit markiert' : 'Favorit entfernt'); } catch (err) { toast(err.message, true); }
+      busy(false); route(); return;
+    }
     if (c.favorit) delete c.favorit; else c.favorit = true;
     await DB.put('customers', { ...(await DB.get('customers', id)), favorit: c.favorit || undefined });
     $('#favBtn').classList.toggle('on', !!c.favorit); $('#favBtn').textContent = c.favorit ? '★' : '☆';
     toast(c.favorit ? 'Als Favorit markiert' : 'Favorit entfernt');
   };
-  const FL = { fahrer_name: 'Name *', fahrer_geburtsdatum: 'Geburtsdatum', fahrer_telefon: 'Telefon', fahrer_strasse: 'Straße & Hausnummer', fahrer_plz: 'PLZ', fahrer_ort: 'Ort',
+  const FL = { fahrer_name: 'Name *', fahrer_telefon: 'Telefon',
     fuehrerschein_nr: 'Führerschein-Nr.', fuehrerschein_klasse: 'Führerscheinklasse', fuehrerschein_datum: 'FS ausgestellt am' };
-  const DT = new Set(['fahrer_geburtsdatum', 'fuehrerschein_datum']);
+  const DT = new Set(['fuehrerschein_datum']);
   const drawD = () => {
     $('#drv').innerHTML = fahrer.length ? fahrer.map((d, i) => `<div class="card" style="background:#f7f9fc;margin-bottom:10px" data-i="${i}">
-      <div class="row">${F_FIELDS.slice(0, 3).map((k) => `<label>${FL[k]}<input data-k="${k}" type="${DT.has(k) ? 'date' : 'text'}" value="${esc(d[k] || '')}"></label>`).join('')}</div>
-      <div class="row">${F_FIELDS.slice(3, 6).map((k) => `<label>${FL[k]}<input data-k="${k}" value="${esc(d[k] || '')}"></label>`).join('')}</div>
-      <div class="row">${F_FIELDS.slice(6).map((k) => `<label>${FL[k]}<input data-k="${k}" type="${DT.has(k) ? 'date' : 'text'}" value="${esc(d[k] || '')}"></label>`).join('')}</div>
+      <div class="row">${F_FIELDS.slice(0, 2).map((k) => `<label>${FL[k]}<input data-k="${k}" value="${esc(d[k] || '')}"></label>`).join('')}</div>
+      <div class="row">${F_FIELDS.slice(2).map((k) => `<label>${FL[k]}<input data-k="${k}" type="${DT.has(k) ? 'date' : 'text'}" value="${esc(d[k] || '')}"></label>`).join('')}</div>
       <button type="button" class="btn bad small" data-del="${i}">Fahrer entfernen</button></div>`).join('') : '<p class="mut">Noch keine Fahrer hinterlegt.</p>';
     $$('#drv [data-i]').forEach((box) => $$('input[data-k]', box).forEach((el) => el.oninput = () => { fahrer[Number(box.dataset.i)][el.dataset.k] = el.value; }));
     $$('#drv [data-del]').forEach((b) => b.onclick = () => { fahrer.splice(Number(b.dataset.del), 1); drawD(); });
@@ -1751,6 +1850,11 @@ async function viewCustomer(id) {
     for (const k of [...K_FIELDS, 'notizen']) { const v = (fd[k] || '').trim(); if (v) n[k] = v; else delete n[k]; }
     n.fahrer = fahrer.map((d) => Object.fromEntries(Object.entries(d).filter(([, v]) => String(v || '').trim()))).filter((d) => d.fahrer_name);
     if (fahrer.some((d) => !d.fahrer_name && Object.values(d).some((v) => String(v || '').trim())) && !confirm('Ein Fahrer ohne Namen wird nicht gespeichert. Weiter?')) return null;
+    if (Buero.on) {
+      if (id && JSON.stringify(custData(c)) === JSON.stringify(custData(n))) return id;
+      busy(true, 'Wird an GitHub gesendet...');
+      try { return await Buero.saveCustomer(id ? c : null, n); } catch (err) { toast(err.message, true); return null; } finally { busy(false); }
+    }
     return DB.put('customers', n);
   };
   f.onsubmit = async (e) => {
@@ -1762,9 +1866,14 @@ async function viewCustomer(id) {
   if (!id) return;
   $('#delC').onclick = async () => {
     if (!confirm(`Kunde „${kundeLabel(c)}“ löschen?${mine.length ? `\n\nDie ${mine.length} Vorgänge bleiben mit ihren Kundendaten erhalten.` : ''}`)) return;
-    await DB.del('customers', id); toast('Kunde gelöscht'); location.hash = '#/kunden';
+    if (Buero.on) {
+      busy(true, 'Wird an GitHub gesendet...');
+      try { await Buero.saveCustomer(c, null); } catch (err) { busy(false); return toast(err.message, true); }
+      busy(false);
+    } else await DB.del('customers', id);
+    toast('Kunde gelöscht'); location.hash = '#/kunden';
   };
-  const go = async (mode) => { const nid = Buero.on ? id : await save(); if (nid == null) return; location.hash = `#/checkout/${$('#veh').value}?kunde=${nid}${mode ? '&mode=' + mode : ''}`; };
+  const go = async (mode) => { const nid = await save(); if (nid == null) return; location.hash = `#/checkout/${$('#veh').value}?kunde=${nid}${mode ? '&mode=' + mode : ''}`; };
   $('#goRes').onclick = () => go('vormerken');
   $('#goOut').onclick = () => go('');
   $$('[data-r]').forEach((tr) => tr.onclick = () => (location.hash = `#/vorgang/${tr.dataset.r}`));

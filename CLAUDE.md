@@ -8,3 +8,4 @@
 - UI-Texte auf Deutsch. Der PDF-Vertrag bildet die Fricke-Vorlage "PKW-Nutzungsvertrag" nach.
 - Büro-PC-Modus (`localStorage.modus = 'buero'`, Objekt `Buero`): liest den Tablet-Stand aus GitHub, schreibt nie `daten.json`. Vormerkungen vom PC landen in `vormerkungen.json`, das Tablet übernimmt sie in `Sync.up()` und löscht die Datei. Konflikterkennung läuft über den Git-Hash von `daten.json` (`datenSha`), nicht über den Commit.
 - Cloud-Ablage: `Sync.makePdfs()` legt Verträge (letzte 30 Tage, noch nicht in der Cloud) als `pdfs/<Name>.pdf` ins Daten-Repo. Der Job `.github/workflows/cloud.yml` im Daten-Repo lädt sie per WebDAV hoch und schreibt `cloud-hochgeladen.json`; `Sync.applyCloud()` setzt daraus `out_cloud`/`in_cloud`.
+- Kundenänderungen vom Büro-PC landen in `kunden-aenderungen.json` (Einträge mit `base` und `neu`). Das Tablet wendet sie in `Sync.importCustomerEdits()` feldweise an (`mergeCustomerEdit`, Fahrer nach Namen) und löscht die Datei.
