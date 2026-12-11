@@ -75,6 +75,7 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .suggest { border:1px solid var(--line); border-radius:8px; background:#fff; margin-top:4px; max-height:260px; overflow:auto; }
 .suggest div { padding:10px 12px; cursor:pointer; border-bottom:1px solid #eef; } .suggest div:hover { background:#f2f6fb; }
 .send { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; }
+#ver { text-align:center; font-size:11px; color:#a0a8b4; padding:18px 0 24px; } #ver a { color:inherit; }
 @media (max-width:600px) { .kv { grid-template-columns:1fr; } main { padding:10px; } }
 </style>
 </head>
@@ -88,6 +89,7 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
   </nav>
 </header>
 <main id="app"></main>
+<footer id="ver">Version 0f81fac (lokaler Build)</footer>
 <div id="toast"></div>
 <div id="busy" hidden><div class="spinner"></div><div id="busyText">Bitte warten...</div></div>
 <script>/** @license
@@ -517,7 +519,7 @@ const DB = {
       let out;
       const rq = fn(t);
       if (rq && 'onsuccess' in rq) rq.onsuccess = () => (out = rq.result);
-      t.oncomplete = () => res(out);
+      t.oncomplete = () => { res(out); if (mode === 'readwrite' && !DB.silent && stores.some((x) => x !== 'kv')) Sync.markDirty(); };
       t.onerror = () => rej(t.error);
       t.onabort = () => rej(t.error || new Error('Speichern abgebrochen (Speicher voll?)'));
     });
@@ -552,6 +554,181 @@ const DEFAULTS = {
 };
 async function getSettings() { return { ...DEFAULTS, ...((await DB.get('kv', 'settings')) || {}) }; }
 async function setSettings(s) { await DB.put('kv', { ...(await getSettings()), ...s }, 'settings'); }
+
+// ================= Automatische Sicherung in ein PRIVATES GitHub-Repository =================
+// Ablage im Repo: daten.json (ohne Bilder), fotos/<id>.jpg, unterschriften/<vorgang>_<feld>.png
+// Bilder werden nur einmal hochgeladen. Token und Repo stehen nur am Tablet (kv 'github'), nie in einer Sicherung.
+const SIG_FIELDS = ['out_signatur', 'out_sig_vermieter', 'in_signatur', 'in_sig_vermieter'];
+const Sync = {
+  api: () => localStorage.gh_api || 'https://api.github.com',
+  conflict: null,   // {sha, date} wenn GitHub einen anderen Stand hat
+  timer: null, busy: false, again: false,
+  async cfg() {
+    const g = (await DB.get('kv', 'github')) || {};
+    if (!g.repo || !g.token) return null;
+    return { repo: g.repo.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/+$/, ''), token: g.token.trim() };
+  },
+  async state() { return (await DB.get('kv', 'sync')) || {}; },
+  async setState(x) { await DB.put('kv', { ...(await Sync.state()), ...x }, 'sync'); },
+  async req(c, method, path, body) {
+    let r;
+    try {
+      r = await fetch(Sync.api() + path, { method, cache: 'no-store',
+        headers: { Authorization: 'Bearer ' + c.token, Accept: 'application/vnd.github+json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined });
+    } catch { throw Object.assign(new Error('Keine Internetverbindung'), { offline: true }); }
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      const msg = { 401: 'Token ungültig oder abgelaufen', 403: 'Token hat keine Schreibrechte (Contents: Read and write)', 404: 'Repository nicht gefunden oder Token hat keinen Zugriff darauf' }[r.status] || `GitHub-Fehler ${r.status}: ${j.message || ''}`;
+      throw Object.assign(new Error(msg), { status: r.status, ghMessage: j.message || '' });
+    }
+    return r.status === 204 ? null : r.json();
+  },
+  // Aktueller Stand im Repo: Branch, Commit, Dateiliste
+  async remote(c) {
+    const repo = await Sync.req(c, 'GET', `/repos/${c.repo}`);
+    if (!repo.private) throw new Error(`Repository ${c.repo} ist ÖFFENTLICH. Sicherung abgebrochen, bitte auf privat stellen.`);
+    const branch = repo.default_branch || 'main';
+    let ref;
+    try { ref = await Sync.req(c, 'GET', `/repos/${c.repo}/git/ref/heads/${branch}`); }
+    catch (e) {
+      if (e.status !== 409 && e.status !== 404) throw e;
+      // leeres Repository: mit README anlegen
+      await Sync.req(c, 'PUT', `/repos/${c.repo}/contents/README.md`, { message: 'Repository für Leihwagen-Sicherungen anlegen',
+        content: btoa('# Leihwagen-Sicherungen\n\nAutomatische Sicherungen der Fricke-Leihwagen-App. Enthält Kundendaten: Repository muss privat bleiben.\n') });
+      ref = await Sync.req(c, 'GET', `/repos/${c.repo}/git/ref/heads/${branch}`);
+    }
+    const commit = await Sync.req(c, 'GET', `/repos/${c.repo}/git/commits/${ref.object.sha}`);
+    const tree = await Sync.req(c, 'GET', `/repos/${c.repo}/git/trees/${commit.tree.sha}?recursive=1`);
+    const files = Object.fromEntries(tree.tree.filter((t) => t.type === 'blob').map((t) => [t.path, t.sha]));
+    return { branch, sha: ref.object.sha, date: commit.committer?.date || commit.author?.date, treeSha: commit.tree.sha, files };
+  },
+  markDirty() {
+    Sync.setState({ dirty: true }).catch(() => {});
+    clearTimeout(Sync.timer);
+    Sync.timer = setTimeout(() => Sync.up().catch(() => {}), 1500);
+  },
+  // Hochladen. force = GitHub-Stand überschreiben, auch wenn er abweicht
+  async up(force = false) {
+    const c = await Sync.cfg();
+    if (!c) return;
+    if (Sync.busy) { Sync.again = true; return; }
+    Sync.busy = true;
+    try {
+      const st = await Sync.state();
+      const rem = await Sync.remote(c);
+      if (!force && rem.files['daten.json'] && rem.sha !== st.commit) {
+        Sync.conflict = { sha: rem.sha, date: rem.date };
+        throw new Error('In GitHub liegt ein anderer Stand. Bitte auf der Übersicht entscheiden.');
+      }
+      const [vehicles, rentals, photos, settings] = await Promise.all([DB.all('vehicles'), DB.all('rentals'), DB.all('photos'), DB.get('kv', 'settings')]);
+      const entries = [], wanted = new Set();
+      const blob = async (path, base64) => {
+        wanted.add(path);
+        if (rem.files[path]) return;
+        const b = await Sync.req(c, 'POST', `/repos/${c.repo}/git/blobs`, { content: base64, encoding: 'base64' });
+        entries.push({ path, mode: '100644', type: 'blob', sha: b.sha });
+      };
+      const photoMeta = [];
+      for (const p of photos) {
+        const ext = p.data.startsWith('data:image/png') ? 'png' : 'jpg';
+        const path = `fotos/${p.id}.${ext}`;
+        await blob(path, p.data.split(',')[1]);
+        const { data, ...meta } = p;
+        photoMeta.push({ ...meta, datei: path });
+      }
+      const rentalsOut = [];
+      for (const r of rentals) {
+        const x = { ...r };
+        for (const f of SIG_FIELDS) {
+          if (!r[f] || !r[f].data) continue;
+          const path = `unterschriften/${r.id}_${f}.png`;
+          await blob(path, r[f].data.split(',')[1]);
+          x[f] = { datei: path, w: r[f].w, h: r[f].h };
+        }
+        rentalsOut.push(x);
+      }
+      // Bilder gelöschter Vorgänge entfernen
+      for (const path of Object.keys(rem.files)) {
+        if (/^(fotos|unterschriften)\//.test(path) && !wanted.has(path)) entries.push({ path, mode: '100644', type: 'blob', sha: null });
+      }
+      const now = new Date().toISOString();
+      const daten = { app: 'fricke-leihwagen', version: 2, erstellt: now, vehicles, rentals: rentalsOut, photos: photoMeta, settings: settings || {} };
+      const d = await Sync.req(c, 'POST', `/repos/${c.repo}/git/blobs`, { content: JSON.stringify(daten, null, 1), encoding: 'utf-8' });
+      entries.push({ path: 'daten.json', mode: '100644', type: 'blob', sha: d.sha });
+      const tree = await Sync.req(c, 'POST', `/repos/${c.repo}/git/trees`, { base_tree: rem.treeSha, tree: entries });
+      const commit = await Sync.req(c, 'POST', `/repos/${c.repo}/git/commits`, {
+        message: `Sicherung ${fmtDT(now)}: ${vehicles.length} Fahrzeuge, ${rentals.length} Vorgänge, ${photos.length} Fotos`, tree: tree.sha, parents: [rem.sha] });
+      await Sync.req(c, 'PATCH', `/repos/${c.repo}/git/refs/heads/${rem.branch}`, { sha: commit.sha });
+      Sync.conflict = null;
+      await Sync.setState({ commit: commit.sha, at: now, dirty: false, error: null });
+    } catch (e) {
+      await Sync.setState({ error: e.message, errorAt: new Date().toISOString() });
+      throw e;
+    } finally {
+      Sync.busy = false;
+      if (Sync.again) { Sync.again = false; Sync.up().catch(() => {}); }
+      Sync.refreshBanner();
+    }
+  },
+  // Stand aus GitHub übernehmen (ersetzt alle Daten auf dem Tablet)
+  async down(rem) {
+    const c = await Sync.cfg();
+    if (!c) throw new Error('GitHub-Sicherung nicht eingerichtet');
+    rem = rem || await Sync.remote(c);
+    if (!rem.files['daten.json']) throw new Error('In GitHub liegt noch keine Sicherung');
+    const getBlob = async (path) => {
+      if (!rem.files[path]) throw new Error('Datei fehlt in GitHub: ' + path);
+      return (await Sync.req(c, 'GET', `/repos/${c.repo}/git/blobs/${rem.files[path]}`)).content.replace(/\s/g, '');
+    };
+    const daten = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(await getBlob('daten.json')), (ch) => ch.charCodeAt(0))));
+    if (daten.app !== 'fricke-leihwagen') throw new Error('daten.json ist keine Leihwagen-Sicherung');
+    const total = daten.photos.length + daten.rentals.length;
+    let n = 0;
+    const photos = [];
+    for (const p of daten.photos) {
+      busy(true, `Sicherung wird geladen... ${++n}/${total}`);
+      const { datei, ...meta } = p;
+      photos.push({ ...meta, data: `data:image/${datei.endsWith('.png') ? 'png' : 'jpeg'};base64,` + await getBlob(datei) });
+    }
+    const rentals = [];
+    for (const r of daten.rentals) {
+      busy(true, `Sicherung wird geladen... ${++n}/${total}`);
+      const x = { ...r };
+      for (const f of SIG_FIELDS) if (r[f] && r[f].datei) x[f] = { data: 'data:image/png;base64,' + await getBlob(r[f].datei), w: r[f].w, h: r[f].h };
+      rentals.push(x);
+    }
+    DB.silent = true;
+    try {
+      await DB.tx(['vehicles', 'rentals', 'photos', 'kv'], 'readwrite', (t) => {
+        const put = (s, list) => { const os = t.objectStore(s); os.clear(); list.forEach((x) => os.put(x)); };
+        put('vehicles', daten.vehicles); put('rentals', rentals); put('photos', photos);
+        t.objectStore('kv').put(daten.settings || {}, 'settings');
+      });
+    } finally { DB.silent = false; }
+    Sync.conflict = null;
+    await Sync.setState({ commit: rem.sha, at: daten.erstellt, dirty: false, error: null });
+    return daten;
+  },
+  // Beim Start: leere App automatisch füllen, Abweichungen melden, offene Sicherung nachholen
+  async check() {
+    const c = await Sync.cfg();
+    if (!c || !navigator.onLine) return;
+    try {
+      const [st, rem, vs, rs] = await Promise.all([Sync.state(), Sync.remote(c), DB.all('vehicles'), DB.all('rentals')]);
+      if (rem.files['daten.json'] && !vs.length && !rs.length) {
+        busy(true, 'Sicherung wird aus GitHub geladen...');
+        try { const d = await Sync.down(rem); toast(`Sicherung vom ${fmtDT(d.erstellt)} übernommen`); } finally { busy(false); }
+        route();
+        return;
+      }
+      if (rem.files['daten.json'] && rem.sha !== st.commit) { Sync.conflict = { sha: rem.sha, date: rem.date }; Sync.refreshBanner(); return; }
+      if (st.dirty || !rem.files['daten.json']) await Sync.up();
+    } catch (e) { await Sync.setState({ error: e.message, errorAt: new Date().toISOString() }); Sync.refreshBanner(); }
+  },
+  refreshBanner() { if ((location.hash || '#/') === '#/' || location.hash === '') route(); },
+};
+window.addEventListener('online', () => Sync.check());
 
 // ================= Hilfen =================
 const $ = (s, el = document) => el.querySelector(s);
@@ -1016,6 +1193,7 @@ window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); })
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol === 'https:' && document.querySelector('link[rel=manifest]')) navigator.serviceWorker.register('sw.js').catch(() => {});
   route();
+  Sync.check();
 })();
 
 // ================= Übersicht =================
@@ -1023,10 +1201,15 @@ async function viewOverview() {
   const [vs, st, rs] = await Promise.all([vehiclesWithRental(), getSettings(), DB.all('rentals')]);
   const now = Date.now();
   const unsent = rs.filter((r) => (!r.out_mail || !r.out_cloud) || (r.status === 'abgeschlossen' && (!r.in_mail || !r.in_cloud)));
-  const backupAge = st.letzte_sicherung ? (now - new Date(st.letzte_sicherung)) / 864e5 : Infinity;
+  const [gh, ss] = await Promise.all([Sync.cfg(), Sync.state()]);
+  const lastBackup = gh && ss.at && (!st.letzte_sicherung || ss.at > st.letzte_sicherung) ? ss.at : st.letzte_sicherung;
+  const backupAge = lastBackup ? (now - new Date(lastBackup)) / 864e5 : Infinity;
   app.innerHTML = `<h1>Leihfahrzeuge</h1>
+    ${Sync.conflict ? `<div class="warnbox"><b>In GitHub liegt ein anderer Datenstand</b> (vom ${fmtDT(Sync.conflict.date)}) als auf diesem Tablet${ss.dirty ? ', und hier gibt es noch nicht gesicherte Änderungen' : ''}.
+      <div class="actions"><button class="btn small" id="syDown">GitHub-Stand übernehmen</button><button class="btn sec small" id="syUp">Tablet-Stand hochladen (überschreibt GitHub)</button></div></div>`
+      : gh && ss.error && ss.dirty ? `<div class="warnbox"><b>Automatische Sicherung fehlgeschlagen:</b> ${esc(ss.error)}<div class="actions"><button class="btn small" id="syRetry">Jetzt sichern</button></div></div>` : ''}
     ${unsent.length ? `<div class="warnbox"><b>${unsent.length} Vertrag/Verträge</b> noch nicht per Mail oder in die Cloud geschickt: ${unsent.map((r) => `<a href="#/vorgang/${r.id}">Vorgang ${r.id}</a>`).join(', ')}</div>` : ''}
-    ${rs.length && backupAge > 7 ? `<div class="warnbox">Letzte Datensicherung: ${st.letzte_sicherung ? fmtDT(st.letzte_sicherung) : 'noch nie'}. <a href="#/einstellungen">Jetzt sichern</a></div>` : ''}
+    ${rs.length && !gh && backupAge > 7 ? `<div class="warnbox">Letzte Datensicherung: ${lastBackup ? fmtDT(lastBackup) : 'noch nie'}. <a href="#/einstellungen">Jetzt sichern</a></div>` : ''}
     ${!vs.length ? `<div class="card">Noch keine Fahrzeuge angelegt. <a href="#/einstellungen">Jetzt in den Einstellungen anlegen</a>.</div>` : ''}
     <div class="grid">${vs.filter((v) => v.aktiv !== false || v.rental).map((v) => {
       const r = v.rental;
@@ -1042,6 +1225,10 @@ async function viewOverview() {
             : v.status === 'verfuegbar' ? `<a class="btn" href="#/checkout/${v.id}">Check-Out (Ausgabe)</a>` : ''}
         </div></div>`;
     }).join('')}</div>`;
+  const run = async (fn, text) => { busy(true, text); try { await fn(); toast('Erledigt'); } catch (e) { toast(e.message, true); } busy(false); route(); };
+  if ($('#syDown')) $('#syDown').onclick = () => confirm('Alle Daten auf diesem Tablet durch den Stand aus GitHub ersetzen?') && run(() => Sync.down(), 'Sicherung wird geladen...');
+  if ($('#syUp')) $('#syUp').onclick = () => confirm('Den Stand in GitHub durch die Daten dieses Tablets ersetzen?') && run(() => Sync.up(true), 'Wird gesichert...');
+  if ($('#syRetry')) $('#syRetry').onclick = () => run(() => Sync.up(), 'Wird gesichert...');
 }
 
 // ================= Check-Out =================
@@ -1322,7 +1509,8 @@ async function viewRental(id) {
 
 // ================= Einstellungen =================
 async function viewSettings() {
-  const [vs, st] = await Promise.all([vehiclesWithRental(), getSettings()]);
+  const [vs, st, ss] = await Promise.all([vehiclesWithRental(), getSettings(), Sync.state()]);
+  const ghc = (await DB.get('kv', 'github')) || {};
   let usage = '';
   if (navigator.storage && navigator.storage.estimate) {
     const e = await navigator.storage.estimate();
@@ -1346,9 +1534,17 @@ async function viewSettings() {
       <label>Fußzeile im Vertrag<textarea name="fusszeile" rows="4">${esc(st.fusszeile)}</textarea></label>
       <div class="actions"><button class="btn">Speichern</button></div>
     </form>
-    <div class="card"><h2>Datensicherung</h2>
-      <p class="mut">Alle Daten liegen nur auf diesem Tablet im Browser. Browserdaten löschen, Browser-Neuinstallation oder ein defektes Tablet = Daten weg.
-      Darum regelmäßig sichern und die Sicherungsdatei in der Cloud ablegen.</p>
+    <form class="card" id="ghf"><h2>Automatische Sicherung (GitHub)</h2>
+      <p class="mut">Nach jeder Änderung werden alle Daten in ein <b>privates</b> GitHub-Repository gesichert. Ist die App leer (neues Tablet), wird die Sicherung automatisch übernommen.
+      Token und Repository werden nur auf diesem Tablet gespeichert.</p>
+      <div class="row"><label>Repository (privat)<input name="repo" value="${esc(ghc.repo || '')}" placeholder="frickehb/leihwagen-daten" autocomplete="off"></label>
+      <label>Token (Fine-grained, Contents: Read and write)<input name="token" type="password" value="${esc(ghc.token || '')}" placeholder="github_pat_..." autocomplete="off"></label></div>
+      ${ghc.repo ? `<div class="status-line ${ss.error && ss.dirty ? '' : ss.at ? 'ok' : ''}">${ss.at ? `Letzte Sicherung: ${fmtDT(ss.at)}` : 'Noch nicht gesichert'}${ss.dirty ? ' | <b>Änderungen noch nicht gesichert</b>' : ''}${ss.error && ss.dirty ? `<br>Fehler: ${esc(ss.error)}` : ''}</div>` : ''}
+      <div class="actions"><button class="btn">Speichern und testen</button>
+      ${ghc.repo ? '<button type="button" class="btn sec" id="ghUp">Jetzt sichern</button><button type="button" class="btn sec" id="ghDown">Aus GitHub wiederherstellen</button>' : ''}</div>
+    </form>
+    <div class="card"><h2>Datensicherung als Datei</h2>
+      <p class="mut">Zusätzlich oder ohne GitHub: Sicherung als Datei speichern und in der Cloud ablegen.</p>
       <div class="status-line ${st.letzte_sicherung ? 'ok' : ''}">Letzte Sicherung: ${st.letzte_sicherung ? fmtDT(st.letzte_sicherung) : '<b>noch nie</b>'}</div>
       <p class="mut">${usage}${usage ? '. ' : ''}Dauerhafter Speicher: ${persisted ? 'ja' : 'nicht bestätigt (App zum Startbildschirm hinzufügen hilft)'}</p>
       <div class="actions"><button class="btn" id="bkExp">Sicherung erstellen</button>
@@ -1394,7 +1590,46 @@ async function viewSettings() {
   $('#sf').onsubmit = async (e) => {
     e.preventDefault();
     await setSettings(Object.fromEntries(new FormData(e.target)));
+    Sync.markDirty();
     toast('Einstellungen gespeichert');
+  };
+
+  $('#ghf').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target));
+    await DB.put('kv', { repo: fd.repo.trim(), token: fd.token.trim() }, 'github');
+    if (!fd.repo.trim() || !fd.token.trim()) { toast('Automatische Sicherung ausgeschaltet'); return viewSettings(); }
+    busy(true, 'Verbindung wird geprüft...');
+    try {
+      const c = await Sync.cfg();
+      const rem = await Sync.remote(c);
+      const st0 = await Sync.state();
+      const [nv, nr] = await Promise.all([DB.all('vehicles'), DB.all('rentals')]);
+      if (rem.files['daten.json'] && !nv.length && !nr.length) {
+        busy(true, 'Sicherung wird geladen...');
+        const d = await Sync.down(rem);
+        toast(`Verbindung OK. Sicherung vom ${fmtDT(d.erstellt)} übernommen.`);
+      } else if (rem.files['daten.json'] && rem.sha !== st0.commit) {
+        Sync.conflict = { sha: rem.sha, date: rem.date };
+        toast('Verbindung OK. In GitHub liegt schon ein Datenstand, bitte auf der Übersicht entscheiden.');
+      } else {
+        busy(true, 'Erste Sicherung wird hochgeladen...');
+        await Sync.up();
+        toast('Verbindung OK, Sicherung hochgeladen');
+      }
+    } catch (err) { toast(err.message, true); }
+    busy(false); viewSettings();
+  };
+  if ($('#ghUp')) $('#ghUp').onclick = async () => {
+    busy(true, 'Wird gesichert...');
+    try { await Sync.up(); toast('Gesichert'); } catch (err) { toast(err.message, true); }
+    busy(false); viewSettings();
+  };
+  if ($('#ghDown')) $('#ghDown').onclick = async () => {
+    if (!confirm('Alle Daten auf diesem Tablet durch die neueste Sicherung aus GitHub ersetzen?')) return;
+    busy(true, 'Sicherung wird geladen...');
+    try { const d = await Sync.down(); toast(`Sicherung vom ${fmtDT(d.erstellt)} übernommen`); } catch (err) { toast(err.message, true); }
+    busy(false); viewSettings();
   };
 
   $('#bkExp').onclick = async () => {
