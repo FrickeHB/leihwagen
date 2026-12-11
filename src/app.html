@@ -1623,6 +1623,7 @@ async function viewRental(id) {
       <div>Tage / nachgetankt</div><div>${r.in_tage ?? '-'} / ${r.in_liter ? String(r.in_liter).replace('.', ',') + ' l' : 'nein'}</div>
       <div>Schäden</div><div>${(r.in_schaeden || []).length ? r.in_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text) + (d.neu ? ' <span class="badge bad">neu</span>' : '')).join('<br>') : 'keine'}</div>
     </div>${phHtml(photos.filter((p) => p.phase === 'checkin'))}</div>` : ''}
+    ${cloudCard(r, st)}
     <div class="actions no-buero"><button class="btn bad small" id="delR">Vorgang löschen</button></div>`;
   $$('[data-share]').forEach((b) => b.onclick = () => shareContract(r, b.dataset.share));
   $$('[data-mark]').forEach((b) => b.onclick = async () => { r[P + b.dataset.mark] = new Date().toISOString(); await DB.put('rentals', r); route(); });
@@ -1632,6 +1633,19 @@ async function viewRental(id) {
     await DB.tx(['rentals', 'photos'], 'readwrite', (t) => { t.objectStore('rentals').delete(r.id); photos.forEach((p) => t.objectStore('photos').delete(p.id)); });
     toast('Vorgang gelöscht'); location.hash = '#/vorgaenge';
   };
+}
+
+// Links auf die automatisch abgelegten Verträge in der Fricke-Cloud. Nextcloud kann eine Datei in einer
+// Freigabe nicht direkt im Viewer öffnen, deshalb geht der Link auf den Ordner (Check-Out / Check-In).
+function cloudCard(r, st) {
+  const base = (st.cloud_link || '').trim().replace(/[?#].*$/, '').replace(/\/+$/, '');
+  if (!/^https:\/\/.+\/s\/[^/]+$/.test(base)) return '';
+  const rows = [['out', 'Ausgabe-Vertrag', 'Check-Out'], ['in', 'Rücknahme-Vertrag', 'Check-In']]
+    .filter(([ph]) => r[ph + '_pdf'] && r[ph + '_cloud'])
+    .map(([ph, label, dir]) => `<div class="status-line ok"><a href="${esc(base + '?dir=/' + dir)}" target="_blank" rel="noopener">${label} in der Cloud ansehen</a><br><span class="mut">Ordner ${dir}: ${esc(r[ph + '_pdf'].replace(/^pdfs\//, ''))}</span></div>`);
+  if (!rows.length) return '';
+  return `<div class="card"><h2>Verträge in der Fricke-Cloud</h2>${rows.join('')}
+    <p class="mut">Der Link öffnet den Ordner in der Cloud. Dort den Vertrag anklicken, dann erscheint die Vorschau. Beim ersten Mal fragt die Cloud nach dem Passwort.</p></div>`;
 }
 
 async function viewReservation(r, v, photos) {
