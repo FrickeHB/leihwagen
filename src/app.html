@@ -974,6 +974,7 @@ async function viewCheckout(vehicleId, q = {}) {
     </div>
     <div class="card only-out"><h2>Zustand bei Ausgabe</h2>
       <div class="row"><label>Kilometerstand *<input name="out_km" type="number" inputmode="numeric"></label></div>
+      <div id="kmHint" style="margin:-6px 0 12px"></div>
       <label>Tankinhalt / Ladestand *</label>${tankHtml('out_tank')}
       <div class="row" style="margin-top:14px"><div><label>Sauberkeit innen</label>${segHtml('out_sauber_innen', SAUBER, 'sauber')}</div>
       <div><label>Sauberkeit außen</label>${segHtml('out_sauber_aussen', SAUBER, 'sauber')}</div></div>
@@ -1029,7 +1030,16 @@ async function viewCheckout(vehicleId, q = {}) {
     v = nv; apply();
   };
   f.start_at.onchange = f.geplant_bis.onchange = apply;
-  apply();
+  // Km-Stand läuft im Fahrzeugstamm weiter: Hinweis, wenn kleiner als der letzte bekannte Stand
+  const kmLow = () => f.out_km.value !== '' && v.km_stand != null && int(f.out_km.value) < v.km_stand;
+  const kmHint = () => {
+    $('#kmHint').innerHTML = v.km_stand == null ? '' : kmLow()
+      ? `<div class="warnbox" style="margin:0">Kleiner als der letzte bekannte Km-Stand im Fahrzeugstamm (<b>${fmtKm(v.km_stand)}</b>). Bitte Tacho prüfen.</div>`
+      : `<span class="mut">Letzter Stand im Fahrzeugstamm: ${fmtKm(v.km_stand)}</span>`;
+  };
+  f.out_km.oninput = kmHint;
+  f.vehicle_id.addEventListener('change', kmHint);
+  apply(); kmHint();
 
   $('#same').onchange = (e) => {
     if (!e.target.checked) return;
@@ -1096,6 +1106,7 @@ async function viewCheckout(vehicleId, q = {}) {
 
     if (v.rental) return toast(`${v.kennzeichen} ist noch vermietet. Erst Check-In machen.`, true);
     if (fd.out_km === '') return toast('Kilometerstand fehlt', true);
+    if (kmLow() && !confirm(`Km-Stand ${fmtKm(int(fd.out_km))} ist kleiner als der letzte bekannte Stand ${fmtKm(v.km_stand)} im Fahrzeugstamm.\n\nTrotzdem übernehmen? Der Fahrzeugstamm wird dann auf diesen Wert korrigiert.`)) return;
     if (s.out_tank == null) return toast('Tankinhalt auswählen', true);
     if (!fuehrerschein.length && !confirm('Kein Foto vom Führerschein. Trotzdem fortfahren?')) return;
     if (!$('#agb').checked) return toast('Vereinbarung muss akzeptiert werden', true);
