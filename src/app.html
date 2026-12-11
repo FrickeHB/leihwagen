@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<meta name="theme-color" content="#003366">
+<meta name="theme-color" content="#f11a24">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Fricke Leihwagen</title>
 <!--PWA-->
 <style>
-:root { --blue:#003366; --blue2:#0b4f8a; --bg:#f3f5f8; --card:#fff; --line:#d9dee5; --txt:#1b2430; --mut:#667085; --ok:#16803c; --warn:#c77700; --bad:#c0262d; }
+:root { --blue:#f11a24; --blue2:#b8121a; --res:#0b4f8a; --bg:#f3f5f8; --card:#fff; --line:#d9dee5; --txt:#1b2430; --mut:#667085; --ok:#16803c; --warn:#c77700; --bad:#c0262d; }
 * { box-sizing: border-box; }
 body { margin:0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background:var(--bg); color:var(--txt); font-size:17px; -webkit-tap-highlight-color: transparent; }
 .top { position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; background:var(--blue); color:#fff; padding:10px 18px; }
@@ -26,13 +26,15 @@ input, select, textarea { width:100%; font:inherit; padding:11px 12px; border:1p
 input:focus, select:focus, textarea:focus { outline:2px solid var(--blue2); border-color:transparent; }
 textarea { min-height:70px; resize:vertical; }
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; font:inherit; font-weight:600; border:0; border-radius:9px; padding:12px 18px; cursor:pointer; background:var(--blue); color:#fff; text-decoration:none; min-height:48px; }
-.btn.sec { background:#e6ebf2; color:var(--blue); } .btn.ok { background:var(--ok); } .btn.bad { background:var(--bad); } .btn.small { min-height:38px; padding:7px 12px; font-size:15px; }
+.btn.sec { background:#eef0f3; color:var(--blue2); } .btn.ok { background:var(--ok); } .btn.bad { background:var(--bad); } .btn.small { min-height:38px; padding:7px 12px; font-size:15px; }
 .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
 .veh { display:flex; flex-direction:column; gap:6px; border-left:6px solid var(--ok); }
-.veh.vermietet { border-left-color:var(--blue2); } .veh.werkstatt { border-left-color:var(--warn); } .veh.overdue { border-left-color:var(--bad); }
+.veh.verfuegbar { background:#e9f6ee; border-color:#b9e0c6; border-left-color:var(--ok); } .veh.vorgemerkt { background:#e6effa; border-color:#bcd2ec; border-left-color:var(--res); }
+.veh.vermietet { background:#fde7e8; border-color:#f5b9bc; border-left-color:var(--blue); } .veh.werkstatt { background:#fff6e8; border-left-color:var(--warn); } .veh.overdue { border-left-color:#7a0a10; border-left-width:10px; }
 .plate { display:inline-block; font-weight:700; font-size:20px; letter-spacing:1px; border:2px solid #222; border-radius:5px; padding:2px 10px; background:#fff; }
 .badge { display:inline-block; font-size:13px; font-weight:600; padding:3px 9px; border-radius:20px; background:#e7f5ec; color:var(--ok); }
-.badge.vermietet { background:#e3eefa; color:var(--blue2); } .badge.werkstatt { background:#fff3e0; color:var(--warn); } .badge.overdue, .badge.bad { background:#fde8e8; color:var(--bad); }
+.badge.vermietet { background:#fde7e8; color:var(--blue2); } .badge.werkstatt { background:#fff3e0; color:var(--warn); } .badge.overdue, .badge.bad { background:#fde8e8; color:var(--bad); }
+.badge.overdue { background:var(--bad); color:#fff; } .veh .badge:not(.overdue) { background:#fff; } .veh .btn.sec { background:#fff; }
 .mut { color:var(--mut); font-size:15px; }
 .seg { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
 .seg button { flex:1; min-width:90px; font:inherit; font-size:15px; padding:11px 8px; border:1px solid var(--line); background:#fff; border-radius:8px; cursor:pointer; color:var(--txt); }
@@ -73,9 +75,9 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .suggest { border:1px solid var(--line); border-radius:8px; background:#fff; margin-top:4px; max-height:260px; overflow:auto; }
 .suggest div { padding:10px 12px; cursor:pointer; border-bottom:1px solid #eef; } .suggest div:hover { background:#f2f6fb; }
 .send { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; }
-.badge.res { background:#f1e8fb; color:#6b2fa3; }
-.resv { font-size:14px; background:#f8f3fd; border:1px solid #e3d3f3; border-radius:8px; padding:8px 10px; }
-.resv.due { border-color:#6b2fa3; }
+.badge.res { background:#dce8f7; color:var(--res); }
+.resv { font-size:14px; background:#f3f7fd; border:1px solid #bcd2ec; border-radius:8px; padding:8px 10px; }
+.resv.due { border-color:var(--res); }
 .chips { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0 12px; }
 .chips button { font:inherit; font-size:15px; padding:9px 14px; border-radius:20px; border:1px solid var(--line); background:#fff; cursor:pointer; }
 .chips button.on { background:var(--blue); color:#fff; border-color:var(--blue); }
@@ -1187,7 +1189,7 @@ async function viewOverview() {
     <div class="grid">${vs.filter((v) => v.aktiv !== false || v.rental).map((v) => {
       const r = v.rental;
       const overdue = r && r.geplant_bis && new Date(r.geplant_bis) < now;
-      return `<div class="card veh ${v.status} ${overdue ? 'overdue' : ''}">
+      return `<div class="card veh ${v.status === 'verfuegbar' && v.res.length ? 'vorgemerkt' : v.status} ${overdue ? 'overdue' : ''}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="plate">${esc(v.kennzeichen)}</span>
           <span class="badge ${overdue ? 'overdue' : v.status}">${overdue ? 'überfällig' : STATUS[v.status] || v.status}</span></div>
         <div class="mut">${fmtKm(v.km_stand)}</div>

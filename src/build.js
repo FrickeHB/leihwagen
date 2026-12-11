@@ -29,7 +29,7 @@ fs.writeFileSync(path.join(OUT, 'index.html'), html);
 
 fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify({
   name: 'Fricke Leihwagen', short_name: 'Leihwagen', start_url: './', scope: './', display: 'standalone',
-  background_color: '#f3f5f8', theme_color: '#003366',
+  background_color: '#f3f5f8', theme_color: '#f11a24',
   icons: [{ src: 'icon-192.png', sizes: '192x192', type: 'image/png' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' }],
 }, null, 2) + '\n');
 
