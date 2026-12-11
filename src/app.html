@@ -278,7 +278,7 @@ const Sync = {
         const path = 'pdfs/' + pdf.name;
         const b = await Sync.req(c, 'POST', `/repos/${c.repo}/git/blobs`, { content: b64, encoding: 'base64' });
         entries.push({ path, mode: '100644', type: 'blob', sha: b.sha });
-        r[ph + '_pdf'] = path; changed = true;
+        r[ph + '_pdf'] = path; r[ph + '_pdf_at'] = new Date().toISOString(); changed = true;
       }
       if (changed) { DB.silent = true; try { await DB.put('rentals', r); } finally { DB.silent = false; } }
     }
@@ -1468,19 +1468,24 @@ async function viewRental(id) {
   const P = done ? 'in_' : 'out_';
   const overdue = !done && r.geplant_bis && new Date(r.geplant_bis) < Date.now();
   const phHtml = (list) => list.length ? `<div class="photos">${list.map((p) => `<div class="ph"><img src="${p.data}" loading="lazy"><div class="cap">${esc(ART[p.art] || p.art)}${p.notiz ? ': ' + esc(p.notiz) : ''}</div></div>`).join('')}</div>` : '<p class="mut">Keine Fotos</p>';
+  // Mit GitHub-Sicherung geht der Vertrag automatisch in die Cloud. Den Knopf gibt es nur ohne Sicherung
+  // oder wenn der automatische Weg nach 15 Minuten noch nicht durch ist.
+  const autoCloud = !!(await Sync.cfg());
+  const cloudStuck = autoCloud && !r[P + 'cloud'] && (!r[P + 'pdf'] || Date.now() - new Date(r[P + 'pdf_at'] || 0) > 15 * 60e3);
+  const cloudBtn = !autoCloud || cloudStuck;
   const stat = (label, val) => `<div class="status-line ${val ? 'ok' : ''}">${label}: ${val ? 'erledigt am ' + fmtDT(val) : '<b>noch offen</b>'}</div>`;
   app.innerHTML = `<h1>Vorgang ${r.id} <span class="plate">${esc(v.kennzeichen)}</span>
       <span class="badge ${!done ? (overdue ? 'overdue' : 'vermietet') : ''}">${!done ? (overdue ? 'überfällig' : 'vermietet') : 'abgeschlossen'}</span></h1>
     <div class="card"><h2>${done ? 'Rücknahme-Vertrag' : 'Ausgabe-Vertrag'}${Buero.on ? '' : ' senden'}</h2>
       <div class="send">
         <button class="btn no-buero" data-share="mail">Per E-Mail senden</button>
-        <button class="btn no-buero" data-share="cloud">In Fricke-Cloud ablegen</button>
+        ${cloudBtn ? `<button class="btn ${autoCloud ? 'sec ' : ''}no-buero" data-share="cloud">${autoCloud ? 'Von Hand in Fricke-Cloud ablegen' : 'In Fricke-Cloud ablegen'}</button>` : ''}
         <button class="btn sec" data-share="pdf">PDF ansehen / speichern</button>
       </div>
       <p class="mut no-buero">E-Mail: Mail-App im Teilen-Menü wählen. Die Empfängeradresse ${st.empfaenger_email ? `<b>${esc(st.empfaenger_email)}</b> wird in die Zwischenablage kopiert und muss im Feld „An“ eingefügt werden` : '<b>ist noch nicht in den Einstellungen hinterlegt</b>'}.<br>
-      Cloud: PDF wird gespeichert und die Fricke-Cloud geöffnet. Dort „Hochladen“ tippen und die Datei aus „Downloads“ wählen.${st.cloud_link ? '' : ' <b>Cloud-Link fehlt noch in den Einstellungen.</b>'}</p>
+      ${!cloudBtn ? 'Cloud: Der Vertrag wird automatisch in der Fricke-Cloud abgelegt.' : `${cloudStuck && r[P + 'pdf'] ? '<b>Die automatische Cloud-Ablage hängt seit über 15 Minuten.</b> ' : ''}Cloud von Hand: PDF wird gespeichert und die Fricke-Cloud geöffnet. Dort „Hochladen“ tippen und die Datei aus „Downloads“ wählen.${st.cloud_link ? '' : ' <b>Cloud-Link fehlt noch in den Einstellungen.</b>'}`}</p>
       ${stat('E-Mail', r[P + 'mail'])}${r[P + 'pdf'] && !r[P + 'cloud'] ? '<div class="status-line" style="background:#fff3e0">Cloud: wird automatisch abgelegt (dauert meist 1 bis 2 Minuten)</div>' : stat('Cloud', r[P + 'cloud'])}
-      <div class="actions no-buero">${!r[P + 'mail'] ? '<button class="btn sec small" data-mark="mail">E-Mail als erledigt markieren</button>' : ''}${!r[P + 'cloud'] ? '<button class="btn sec small" data-mark="cloud">Cloud als erledigt markieren</button>' : ''}
+      <div class="actions no-buero">${!r[P + 'mail'] ? '<button class="btn sec small" data-mark="mail">E-Mail als erledigt markieren</button>' : ''}${!r[P + 'cloud'] && cloudBtn ? '<button class="btn sec small" data-mark="cloud">Cloud als erledigt markieren</button>' : ''}
       ${!done ? `<a class="btn ok small" href="#/checkin/${r.id}">Check-In (Rücknahme)</a>` : ''}</div>
     </div>
     <div class="card"><h2>Mieter & Fahrer</h2><div class="kv">
