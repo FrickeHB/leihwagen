@@ -47,4 +47,7 @@ self.addEventListener('fetch', (e) => {
 });
 `);
 for (const n of [192, 512]) fs.copyFileSync(path.join(SRC, `assets/icon-${n}.png`), path.join(OUT, `icon-${n}.png`));
+// Anleitung (HTML, Bilder, PDF) unter anleitung/ mit ausliefern
+fs.mkdirSync(path.join(OUT, 'anleitung'), { recursive: true });
+for (const f of fs.readdirSync(path.join(SRC, 'anleitung'))) fs.copyFileSync(path.join(SRC, 'anleitung', f), path.join(OUT, 'anleitung', f));
 console.log(`Build fertig in ${OUT}: ${version.replace(/<[^>]+>/g, '')}`);

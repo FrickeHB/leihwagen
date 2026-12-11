@@ -1,0 +1,194 @@
+<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Leihwagen-App Anleitung</title>
+<style>
+@page { size: A4; margin: 16mm 16mm 18mm; }
+body { font-family: 'Inter', 'Segoe UI', Arial, sans-serif; font-size: 10.5pt; line-height: 1.45; color: #1b2430; }
+h1 { color: #003366; font-size: 22pt; margin: 0 0 4mm; }
+h2 { color: #003366; font-size: 14pt; margin: 8mm 0 2mm; border-bottom: 2px solid #003366; padding-bottom: 1mm; break-after: avoid; }
+h3 { font-size: 11pt; margin: 4mm 0 1mm; break-after: avoid; }
+ol, ul { margin: 1mm 0 2mm; padding-left: 6mm; } li { margin: 0.8mm 0; }
+img { width: 88%; display:block; margin-left:auto; margin-right:auto; border: 1px solid #c9d1dc; border-radius: 2mm; margin: 2mm 0 1mm; }
+img.half { width: 45%; margin-left:0; }
+figure { margin: 0 0 3mm; break-inside: avoid; } figcaption { font-size: 8.5pt; color: #667; }
+.box { background: #fff3e0; border: 1px solid #f0c27a; border-radius: 2mm; padding: 2.5mm 3.5mm; margin: 3mm 0; break-inside: avoid; }
+.box.blue { background: #eaf2fb; border-color: #9cbde0; }
+.sub { color: #556; font-size: 11pt; margin-bottom: 6mm; }
+.page { break-before: page; }
+b.k { background: #e6ecf3; padding: 0 1.5mm; border-radius: 1mm; font-weight: 600; }
+table { border-collapse: collapse; width: 100%; font-size: 10pt; } td { border-bottom: 1px solid #dde3ea; padding: 1.5mm 2mm; vertical-align: top; } td:first-child { width: 32%; font-weight: 600; }
+.noprint a{color:#003366} @media print{.noprint{display:none}} img{max-width:100%;height:auto}
+</style></head><body>
+
+<h1>Leihwagen-App: Kurzanleitung</h1>
+<p class="noprint"><a href="Leihwagen-App_Anleitung.pdf">Als PDF herunterladen</a> · <a href="../">Zur App</a></p>
+<div class="sub">Fricke Nutzfahrzeuge · für alle Kolleginnen und Kollegen am Leihwagen-Tablet und im Büro</div>
+
+<div class="box blue"><b>Kurz gesagt:</b> Mit der App geben wir Leihwagen aus (Check-Out), nehmen sie zurück (Check-In), merken Termine vor und verwalten Kunden. Der Kunde unterschreibt auf dem Tablet. Der Vertrag geht per E-Mail raus und landet automatisch in der Fricke-Cloud. Im Büro läuft die App am PC zum Nachschauen, für PDFs, Vormerkungen und den Kundenstamm (Abschnitt 10).</div>
+
+<h2>1. App öffnen</h2>
+<ol>
+<li>Auf dem Tablet das <b>Fricke-Symbol</b> auf dem Startbildschirm antippen.</li>
+<li>Falls das Symbol fehlt: In Chrome <b>frickehb.github.io/leihwagen</b> öffnen, oben rechts <b class="k">⋮</b> antippen, dann <b class="k">App installieren</b> bzw. <b class="k">Zum Startbildschirm hinzufügen</b>.</li>
+</ol>
+<p>Oben gibt es vier Reiter: <b>Übersicht</b>, <b>Vorgänge</b>, <b>Kunden</b>, <b>Einstellungen</b>.</p>
+
+<h2>2. Übersicht</h2>
+<figure><img src="01_uebersicht.png"><figcaption>Jedes Fahrzeug hat eine Karte: grün = verfügbar, blau = vermietet, rot = überfällig.</figcaption></figure>
+<ul>
+<li><b>Verfügbar:</b> Button <b class="k">Check-Out (Ausgabe)</b>.</li>
+<li><b>Vermietet:</b> Mieter, Fahrer und Zeitraum stehen auf der Karte, Button <b class="k">Check-In (Rücknahme)</b>.</li>
+<li><b>Vorgemerkt:</b> lila Kasten mit Kunde und Termin. Ab dem Abholtag erscheint dort <b class="k">Ausgeben</b>.</li>
+<li>Unter dem Kennzeichen steht der aktuelle Km-Stand.</li>
+<li>Gelbe Hinweise oben: Verträge, die noch nicht per Mail geschickt oder noch nicht in der Cloud sind. Antippen und erledigen.</li>
+</ul>
+
+<h2>3. Fahrzeug ausgeben (Check-Out)</h2>
+<ol>
+<li>In der Übersicht beim Fahrzeug <b class="k">Check-Out (Ausgabe)</b> antippen.</li>
+<li>Oben ist <b>„Jetzt ausgeben (mit Unterschrift)“</b> gewählt.</li>
+<li><b>Kunde wählen:</b> einen Favoriten antippen oder im Feld „Kunde suchen“ Firma, Name oder Kunden-Nr. eintippen und den Treffer antippen. Hat der Kunde Fahrer hinterlegt, den Fahrer antippen. Neue Kunden einfach unten eintragen, sie werden beim Speichern im Kundenstamm angelegt.</li>
+</ol>
+<figure><img src="04_checkout_kunde.png"><figcaption>Kunde über Favoriten oder Suche wählen, die Felder füllen sich selbst.</figcaption></figure>
+<ol start="4">
+<li><b>Fahrer:</b> Name ist Pflicht (Ausnahme: Schlüssel bereitgelegt, siehe unten). Telefon, Führerschein-Nr., Klasse und Ausstellungsdatum eintragen.</li>
+<li><b>Führerschein fotografieren:</b> Kachel <b class="k">📷 … aufnehmen</b> öffnet die Kamera. <b class="k">🖼 aus Galerie</b> nimmt ein vorhandenes Foto. Vorder- und Rückseite.</li>
+</ol>
+<figure><img class="half" src="06_fotos.png"></figure>
+<ol start="6">
+<li><b>Mietzeitraum:</b> Ausgabe und vereinbarte Rückgabe prüfen.</li>
+<li><b>Zustand:</b> Der Kilometerstand ist aus dem Fahrzeugstamm vorausgefüllt. Mit dem Tacho vergleichen. Ist der Wert kleiner als der letzte bekannte Stand, erscheint ein gelber Hinweis. Dann Tacho prüfen.</li>
+<li>Tankinhalt antippen, Sauberkeit innen und außen wählen.</li>
+</ol>
+<figure><img src="05_checkout_zustand.png"><figcaption>Gelber Hinweis: eingetragener Km-Stand liegt unter dem letzten bekannten Stand.</figcaption></figure>
+<ol start="9">
+<li><b>Schäden:</b> vorhandene Schäden mit Position, Beschreibung und Foto erfassen.</li>
+<li><b>Vereinbarung:</b> Kunde liest sie, Haken setzen.</li>
+<li>Kunde/Fahrer <b>unterschreibt mit dem Finger</b>. Dann bei <b>Mitarbeiter</b> den eigenen Namen aus der Liste wählen und selbst unterschreiben. <b class="k">Löschen</b> leert ein Unterschriftsfeld.</li>
+<li>Unten <b class="k">Check-Out abschließen</b> antippen.</li>
+</ol>
+<figure><img src="07_unterschrift.png"></figure>
+<h3>Übergabe ohne Mitarbeiter (Schlüssel bereitgelegt)</h3>
+<p>Für Fahrzeuge, die der Kunde ohne uns abholt, z.B. über Nacht. Der Schlüssel liegt bereit.</p>
+<ol>
+<li>Check-Out wie gewohnt: Kunde, Km, Tank, Zustand, Schäden.</li>
+<li>Im Abschnitt „Vereinbarung &amp; Unterschriften“ den Haken <b>„Schlüssel bereitgelegt“</b> setzen.</li>
+<li>Fahrername und Kundenunterschrift fallen weg. Mitarbeiter wählen und selbst unterschreiben.</li>
+</ol>
+<figure><img src="14_schluessel.png"><figcaption>Im Vertrag steht statt der Kundenunterschrift: „Übergabe ohne Mitarbeiter (Schlüssel bereitgelegt). Das Fahrzeug wurde ohne Mitarbeiter übergeben und gilt mit der Abholung im oben beschriebenen Zustand als angenommen.“</figcaption></figure>
+
+<h2>4. Vertrag senden</h2>
+<p>Nach dem Speichern öffnet sich der Vorgang. Jeder Vertrag muss <b>per E-Mail</b> raus. In die Cloud kommt er <b>automatisch</b>.</p>
+<figure><img src="10_vorgang_senden.png"></figure>
+<h3>Per E-Mail</h3>
+<ol>
+<li><b class="k">Per E-Mail senden</b> antippen. Das PDF wird erzeugt, das Teilen-Menü geht auf.</li>
+<li>Die Mail-App wählen. Die Empfängeradresse ist schon in der Zwischenablage: im Feld „An“ lange tippen, <b>Einfügen</b>, senden.</li>
+</ol>
+<h3>Fricke-Cloud (automatisch)</h3>
+<ul>
+<li>Nach Check-Out und Check-In legt die App den Vertrag selbst in der Fricke-Cloud ab. Dafür muss nichts angetippt werden.</li>
+<li>Ausgabe-Verträge landen im Ordner <b>Check-Out</b>, Rücknahme-Verträge im Ordner <b>Check-In</b>.</li>
+<li>Bis es durch ist, steht am Vorgang gelb <b>„Cloud: wird automatisch abgelegt“</b>. Das dauert meist 1 bis 2 Minuten, danach steht dort grün „erledigt am …“.</li>
+<li>Das Tablet braucht dafür Internet. Ohne Netz holt es das nach, sobald es wieder online ist.</li>
+</ul>
+<div class="box"><b>Hängt die Ablage?</b> Ist der Vertrag nach 15 Minuten noch nicht in der Cloud, erscheint der Knopf <b class="k">Von Hand in Fricke-Cloud ablegen</b>. Er speichert das PDF und öffnet die Cloud. Dort in den passenden Ordner wechseln, <b>Hochladen</b> antippen und die Datei aus „Downloads“ wählen. Das Passwort steht in der E-Mail zu dieser Anleitung.</div>
+<p>Ist die Mail rausgegangen, aber die App hat es nicht mitbekommen: <b class="k">E-Mail als erledigt markieren</b>.</p>
+
+<h2>5. Fahrzeug zurücknehmen (Check-In)</h2>
+<ol>
+<li>In der Übersicht beim vermieteten Fahrzeug <b class="k">Check-In (Rücknahme)</b> antippen.</li>
+<li>Kilometerstand vom Tacho eintragen, Tankinhalt antippen, ggf. nachgetankte Liter eintragen.</li>
+<li>Die berechneten Tage (angebrochene Kalendertage) prüfen.</li>
+<li>Sauberkeit wählen, <b>neue Schäden</b> mit Foto erfassen.</li>
+<li>„Fahrzeug danach“: <b>wieder verfügbar</b> oder <b>in Werkstatt / gesperrt</b>.</li>
+<li>Kunde unterschreibt, Mitarbeiter aus der Liste wählen und unterschreiben, <b class="k">Check-In abschließen</b>.</li>
+<li>Den Rücknahme-Vertrag <b>per E-Mail</b> senden (wie Punkt 4). In die Cloud kommt er automatisch.</li>
+</ol>
+<figure><img src="11_checkin.png"></figure>
+<h3>Rückgabe ohne Mitarbeiter (Schlüssel abgegeben)</h3>
+<p>Hat der Kunde das Fahrzeug ohne uns zurückgebracht, z.B. Schlüssel über Nacht eingeworfen: Fahrzeug prüfen, Check-In ausfüllen und den Haken <b>„Schlüssel abgegeben ohne Mitarbeiter“</b> setzen. Die Kundenunterschrift fällt weg.</p>
+<figure><img src="15_checkin_schluessel.png"><figcaption>Im Vertrag steht dann: „Rückgabe ohne Mitarbeiter (Schlüssel abgegeben). Das Fahrzeug wurde ohne Mitarbeiter zurückgegeben und von uns im oben beschriebenen Zustand angenommen.“</figcaption></figure>
+<p>Wurde ohne Fahrernamen ausgegeben, lässt sich der Fahrer oben im Check-In nachtragen.</p>
+<div class="box">Der Km-Stand vom Check-In wird automatisch im Fahrzeugstamm gespeichert und beim nächsten Check-Out vorgeschlagen.</div>
+
+<h2>6. Vormerken (ohne Unterschrift)</h2>
+<p>Für Termine, die schon feststehen. Daten vorab eintragen, bei der Abholung nur noch Zustand und Unterschriften.</p>
+<ol>
+<li>In der Übersicht beim Fahrzeug <b class="k">Vormerken</b> antippen. Geht auch, wenn das Auto gerade vermietet ist.</li>
+<li>Kunde, Abholung und Rückgabe eintragen. Der Fahrer ist freiwillig. Führerscheinfotos sind schon möglich.</li>
+<li><b class="k">Vormerken</b> antippen.</li>
+</ol>
+<figure><img src="08_vormerken.png"><figcaption>Oben ist „Nur vormerken“ gewählt: Zustand und Unterschriften fallen weg.</figcaption></figure>
+<p>Überschneidet sich der Zeitraum mit einer anderen Buchung dieses Fahrzeugs, erscheint eine Warnung.</p>
+<h3>Bei der Abholung</h3>
+<ol>
+<li>In der Übersicht im lila Kasten <b class="k">Ausgeben</b> antippen (oder die Vormerkung öffnen, dann <b class="k">Jetzt ausgeben (Check-Out)</b>).</li>
+<li>Alles ist vorausgefüllt. Km, Tank, Schäden, Unterschriften ergänzen, abschließen, Vertrag senden.</li>
+</ol>
+<figure><img src="09_vormerkung.png"><figcaption>Vormerkung öffnen: ausgeben, bearbeiten oder löschen.</figcaption></figure>
+
+<h2>7. Kunden</h2>
+<figure><img src="02_kunden.png"></figure>
+<ul>
+<li><b>Suchen:</b> Firma, Name, Kunden-Nr., Ort, PLZ oder Fahrername eintippen. Ohne Suche stehen nur Kunden mit Vorgängen, Fahrern oder Favoriten in der Liste.</li>
+<li><b>Favorit:</b> den Stern ☆ antippen. Favoriten stehen oben und erscheinen im Check-Out als Schnellauswahl. Haken <b>„nur Favoriten“</b> filtert die Liste.</li>
+<li><b>Neuer Kunde:</b> <b class="k">+ Kunde anlegen</b>.</li>
+<li><b>Kunde antippen:</b> Daten ändern, Fahrer hinzufügen oder entfernen, Vorgänge des Kunden ansehen.</li>
+<li>Direkt aus dem Kunden: Fahrzeug wählen, dann <b class="k">Vormerken</b> oder <b class="k">Jetzt ausgeben</b>.</li>
+<li>Ein roter Hinweis „gesperrt“ heißt: im Kundenstamm ist „Auftragsanlage sperren“ gesetzt. Vor der Ausgabe Rücksprache halten.</li>
+</ul>
+<figure><img src="03_kunde.png"></figure>
+
+<h2>8. Vorgänge</h2>
+<p>Liste aller Ausgaben, Rücknahmen und Vormerkungen. Suche nach Kunde, Fahrer, Kennzeichen oder Auftrag, Filter nach Status. Antippen öffnet den Vorgang, dort lässt sich das PDF jederzeit erneut senden. Ein Foto antippen öffnet es groß. Die Rückgabe kann bei offenen Vorgängen verlängert werden (Feld „Vereinbart bis“).</p>
+<p><b class="k">Liste als Excel-Datei (CSV) speichern</b> lädt die angezeigte Liste herunter. Excel öffnet sie direkt.</p>
+<figure><img src="12_vorgaenge.png"></figure>
+
+<h2>9. Einstellungen</h2>
+<ul>
+<li><b>Leihfahrzeuge:</b> anlegen, bearbeiten (Km-Stand, TÜV, Status), deaktivieren.</li>
+<li><b>Versand &amp; Vertrag:</b> Empfänger-E-Mail, Cloud-Link, Tagesgebühr, Vertragstext und die <b>Mitarbeiter-Liste</b> (ein Name pro Zeile). Wer neu dazukommt, wird hier ergänzt. Danach steht er bei Check-Out und Check-In zur Auswahl.</li>
+<li><b>Automatische Sicherung:</b> läuft von selbst nach jeder Änderung. Hier nichts ändern.</li>
+<li><b>Gerät:</b> „Dieses Gerät als Büro-PC einrichten“ ist nur für PCs im Büro. <b>Am Tablet nie antippen.</b></li>
+</ul>
+<figure><img src="16_mitarbeiter.png"></figure>
+
+<h2 class="page">10. Büro-PC</h2>
+<p>Am PC im Büro läuft dieselbe App als Büro-Ansicht. Das Tablet bleibt das Hauptgerät, der PC holt sich dessen Stand.</p>
+<h3>Einrichten (einmal pro PC)</h3>
+<ol>
+<li>In Chrome oder Edge <b>frickehb.github.io/leihwagen</b> öffnen. Über das Browser-Menü lässt sie sich als App installieren.</li>
+<li><b>Einstellungen</b> → ganz unten <b class="k">Dieses Gerät als Büro-PC einrichten</b> → bestätigen.</li>
+<li>Repository und Token eintragen (bekommt ihr vom Administrator), <b class="k">Speichern und laden</b>.</li>
+</ol>
+<figure><img src="20_buero_einstellungen.png"><figcaption>Oben in der Leiste steht dann „Leihwagen · Büro“.</figcaption></figure>
+<h3>Was geht am PC</h3>
+<table>
+<tr><td>Übersicht</td><td>Wer hat welches Auto bis wann, Vormerkungen. Oben steht, wann das Tablet zuletzt gesichert hat. <b class="k">Aktualisieren</b> holt sofort den neuesten Stand, sonst schaut der PC alle 3 Minuten nach.</td></tr>
+<tr><td>Vorgänge</td><td>Suchen, PDF herunterladen, Fotos ansehen, Liste als Excel-Datei speichern.</td></tr>
+<tr><td>Vormerken</td><td>Wie am Tablet, nur ohne Fotos.</td></tr>
+<tr><td>Kunden</td><td>Anlegen, ändern, löschen, Fahrer pflegen, Favoriten setzen. Der CSV-Import bleibt am Tablet.</td></tr>
+<tr><td>Nur am Tablet</td><td>Check-Out, Check-In, Unterschriften, Fahrzeuge bearbeiten, Vorgänge löschen.</td></tr>
+</table>
+<figure><img src="21_buero_uebersicht.png"></figure>
+<h3>Wie Vormerkungen und Kundenänderungen zum Tablet kommen</h3>
+<ul>
+<li>Was am PC gespeichert wird, trägt den Hinweis <b>„noch nicht am Tablet“</b>.</li>
+<li>Das Tablet übernimmt es beim Öffnen der App oder spätestens nach 3 Minuten, wenn es Internet hat. Danach verschwindet der Hinweis.</li>
+<li>Eine Vormerkung, die das Tablet schon übernommen hat, lässt sich nur noch am Tablet ändern oder löschen.</li>
+<li>Bei Kunden übernimmt das Tablet nur die Felder, die am PC geändert wurden. Ändern PC und Tablet dasselbe Feld gleichzeitig, gilt der PC.</li>
+</ul>
+<div class="box"><ul style="margin:0">
+<li>Vor dem Vormerken <b class="k">Aktualisieren</b> drücken. Die Überschneidungs-Warnung kennt nur den zuletzt geladenen Stand.</li>
+<li>Die App nur in <b>einem</b> Browser-Tab offen haben.</li>
+</ul></div>
+<figure><img src="22_buero_vorgang.png"><figcaption>Am PC gibt es beim Vorgang nur „PDF ansehen / speichern“.</figcaption></figure>
+
+<h2>11. Wichtig</h2>
+<div class="box">
+<ul style="margin:0">
+<li>Alle Daten liegen auf dem Tablet und werden automatisch gesichert. <b>Niemals Browserdaten von Chrome löschen</b> und die App nicht deinstallieren.</li>
+<li>Gelbe Hinweise in der Übersicht ernst nehmen: Vertrag nicht versendet oder Sicherung fehlgeschlagen.</li>
+<li>Ohne unterschriebenen Vertrag keine Fahrzeugausgabe. Einzige Ausnahme: Schlüssel bereitgelegt (Abschnitt 3).</li>
+<li>Den Personalausweis nur mit Zustimmung des Kunden fotografieren.</li>
+</ul></div>
+</body></html>
