@@ -80,6 +80,8 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .chips button { font:inherit; font-size:15px; padding:9px 14px; border-radius:20px; border:1px solid var(--line); background:#fff; cursor:pointer; }
 .chips button.on { background:var(--blue); color:#fff; border-color:var(--blue); }
 .hide { display:none !important; }
+.star { background:none; border:0; font-size:26px; line-height:1; cursor:pointer; color:#c3cad4; padding:2px 6px; vertical-align:middle; }
+.star.on { color:#e0a800; }
 #ver { text-align:center; font-size:11px; color:#a0a8b4; padding:18px 0 24px; } #ver a { color:inherit; }
 @media (max-width:600px) { .kv { grid-template-columns:1fr; } main { padding:10px; } }
 </style>
@@ -946,6 +948,7 @@ async function viewCheckout(vehicleId, q = {}) {
       ${res ? `<p class="mut" style="margin:0">Vormerkung Nr. ${res.id} vom ${fmtDT(res.created_at)}</p>` : ''}
     </div>
     <div class="card"><h2>Kunde / Mieter</h2>
+      ${customers.some((c) => c.favorit) ? `<label>Favoriten</label><div class="chips" id="kFav">${customers.filter((c) => c.favorit).sort((a, b) => kundeLabel(a).localeCompare(kundeLabel(b), 'de')).map((c) => `<button type="button" data-c="${c.id}">★ ${esc(kundeLabel(c))}</button>`).join('')}</div>` : ''}
       <label>Kunde suchen (Kundenstamm)<input id="kSearch" placeholder="Firma, Name, Kunden-Nr. oder Fahrer"></label><div id="kSug"></div>
       <div id="kSel" class="mut"></div>
       <div class="row">${inp('kunde_firma', 'Firma')}${inp('kunde_name', 'Name / Ansprechpartner')}</div>
@@ -1051,6 +1054,10 @@ async function viewCheckout(vehicleId, q = {}) {
     if (fillDriver && ds.length === 1) $('#fChips [data-d="0"]').click();
   };
   if (customerId) { const c = customers.find((x) => x.id === customerId); if (c) chooseCustomer(c, !res); }
+  $$('#kFav [data-c]').forEach((b) => b.onclick = () => {
+    $$('#kFav button').forEach((x) => x.classList.toggle('on', x === b));
+    chooseCustomer(customers.find((c) => c.id === Number(b.dataset.c)), true);
+  });
   $('#kSearch').oninput = (e) => {
     const qq = norm(e.target.value);
     if (qq.length < 2) { $('#kSug').innerHTML = ''; return; }
@@ -1382,23 +1389,32 @@ async function viewCustomers() {
     <div class="card"><div class="row">
       <label>Suche<input id="q" placeholder="Firma, Name, Kunden-Nr., Ort, PLZ oder Fahrer" value="${esc(sessionStorage.kq || '')}"></label>
     </div>
+    <label class="check" style="margin-bottom:12px"><input type="checkbox" id="onlyFav" ${sessionStorage.kfav === '1' ? 'checked' : ''}> nur Favoriten ★</label>
     <div class="actions" style="margin:0 0 12px"><a class="btn" href="#/kunde/neu">+ Kunde anlegen</a>
       <button class="btn sec" id="imp">Kundenstamm importieren (CSV)</button><input type="file" id="impF" accept=".csv,text/csv,text/plain" hidden></div>
     <div id="list"></div></div>`;
   const draw = () => {
     const q = norm($('#q').value); sessionStorage.kq = $('#q').value;
-    let list = q ? cs.filter((c) => kundeMatch(c, q)) : cs.filter((c) => cnt.has(c.id) || c.quelle !== 'import' || (c.fahrer || []).length);
-    list.sort((a, b) => (cnt.get(b.id) || 0) - (cnt.get(a.id) || 0) || kundeLabel(a).localeCompare(kundeLabel(b), 'de'));
+    const fav = $('#onlyFav').checked; sessionStorage.kfav = fav ? '1' : '';
+    let list = q ? cs.filter((c) => kundeMatch(c, q)) : cs.filter((c) => fav || c.favorit || cnt.has(c.id) || c.quelle !== 'import' || (c.fahrer || []).length);
+    if (fav) list = list.filter((c) => c.favorit);
+    list.sort((a, b) => (b.favorit ? 1 : 0) - (a.favorit ? 1 : 0) || (cnt.get(b.id) || 0) - (cnt.get(a.id) || 0) || kundeLabel(a).localeCompare(kundeLabel(b), 'de'));
     const total = list.length; list = list.slice(0, 200);
     $('#list').innerHTML = (!q && cs.length > total ? `<p class="mut">Ohne Suche werden nur Kunden mit Vorgängen, Fahrern oder von Hand angelegte gezeigt. Zum Finden aller ${cs.length.toLocaleString('de-DE')} Kunden oben suchen.</p>` : '')
-      + (list.length ? `<table><tr><th>Kunde</th><th>Kd-Nr.</th><th>Anschrift</th><th>Fahrer</th><th>Vorgänge</th></tr>
-      ${list.map((c) => `<tr class="click" data-id="${c.id}"><td><b>${esc(kundeLabel(c))}</b>${c.gesperrt ? ' <span class="badge bad">gesperrt</span>' : ''}</td>
+      + (list.length ? `<table><tr><th></th><th>Kunde</th><th>Kd-Nr.</th><th>Anschrift</th><th>Fahrer</th><th>Vorgänge</th></tr>
+      ${list.map((c) => `<tr class="click" data-id="${c.id}"><td style="width:40px"><button type="button" class="star ${c.favorit ? 'on' : ''}" data-fav="${c.id}" title="Favorit">${c.favorit ? '★' : '☆'}</button></td><td><b>${esc(kundeLabel(c))}</b>${c.gesperrt ? ' <span class="badge bad">gesperrt</span>' : ''}</td>
         <td>${esc(c.kunde_nr || '')}</td><td>${esc(kundeAdr(c))}</td>
         <td>${esc((c.fahrer || []).map((d) => d.fahrer_name).join(', '))}</td><td>${cnt.get(c.id) || ''}</td></tr>`).join('')}</table>
       ${total > list.length ? `<p class="mut">${total - list.length} weitere Treffer. Suche genauer eingeben.</p>` : ''}` : '<p class="mut">Keine Kunden gefunden.</p>');
     $$('#list tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/kunde/${tr.dataset.id}`));
+    $$('#list [data-fav]').forEach((b) => b.onclick = async (e) => {
+      e.stopPropagation();
+      const c = cs.find((x) => x.id === Number(b.dataset.fav));
+      if (c.favorit) delete c.favorit; else c.favorit = true;
+      await DB.put('customers', c); draw();
+    });
   };
-  $('#q').oninput = draw;
+  $('#q').oninput = draw; $('#onlyFav').onchange = draw;
   $('#imp').onclick = () => $('#impF').click();
   $('#impF').onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
@@ -1426,7 +1442,7 @@ async function viewCustomer(id) {
   const vmap = Object.fromEntries(vs.map((v) => [v.id, v]));
   const inp = (n, l, t = 'text', extra = '') => `<label>${l}<input name="${n}" type="${t}" value="${esc(c[n] || '')}" ${extra}></label>`;
   const STAT = { reserviert: ['res', 'vorgemerkt'], offen: ['vermietet', 'vermietet'], abgeschlossen: ['', 'abgeschlossen'] };
-  app.innerHTML = `<h1>${id ? esc(kundeLabel(c)) : 'Neuer Kunde'}</h1>
+  app.innerHTML = `<h1>${id ? `<button type="button" class="star ${c.favorit ? 'on' : ''}" id="favBtn" title="Favorit">${c.favorit ? '★' : '☆'}</button> ` + esc(kundeLabel(c)) : 'Neuer Kunde'}</h1>
     ${c.gesperrt ? '<div class="warnbox">Im Kundenstamm ist für diesen Kunden „Auftragsanlage sperren“ gesetzt.</div>' : ''}
     <form id="f" autocomplete="off" novalidate>
     <div class="card"><h2>Kundendaten</h2>
@@ -1449,6 +1465,12 @@ async function viewCustomer(id) {
         <td><span class="badge ${STAT[r.status]?.[0] || ''}">${STAT[r.status]?.[1] || r.status}</span></td></tr>`).join('')}</table>` : '<p class="mut">Noch keine Vorgänge.</p>'}</div>` : ''}`;
 
   const f = $('#f');
+  if ($('#favBtn')) $('#favBtn').onclick = async () => {
+    if (c.favorit) delete c.favorit; else c.favorit = true;
+    await DB.put('customers', { ...(await DB.get('customers', id)), favorit: c.favorit || undefined });
+    $('#favBtn').classList.toggle('on', !!c.favorit); $('#favBtn').textContent = c.favorit ? '★' : '☆';
+    toast(c.favorit ? 'Als Favorit markiert' : 'Favorit entfernt');
+  };
   const FL = { fahrer_name: 'Name *', fahrer_geburtsdatum: 'Geburtsdatum', fahrer_telefon: 'Telefon', fahrer_strasse: 'Straße & Hausnummer', fahrer_plz: 'PLZ', fahrer_ort: 'Ort',
     fuehrerschein_nr: 'Führerschein-Nr.', fuehrerschein_klasse: 'Führerscheinklasse', fuehrerschein_datum: 'FS ausgestellt am', ausweis_nr: 'Ausweis-Nr.' };
   const DT = new Set(['fahrer_geburtsdatum', 'fuehrerschein_datum']);
