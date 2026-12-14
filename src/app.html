@@ -76,6 +76,7 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .stats div { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 14px; } .stats b { display:block; font-size:26px; }
 @media print { .top, #ver, .noprint { display:none !important; } body { background:#fff; font-size:13px; } main { padding:0; max-width:none; } .card { border:0; padding:0; } .cal .day { min-height:70px; } }
 .frei-box input { width:24px; height:24px; margin:0; accent-color:var(--ok); outline:none; } .frei-box.on { border-color:var(--ok); background:#e9f6ee; color:var(--ok); }
+.badge.auftrag { background:#fff; color:var(--txt); border:1px solid #9aa4b2; }
 .badge.frei { background:#e9f6ee; color:var(--ok); border:1px solid #b9e0c6; }
 .check input { width:24px; height:24px; margin:0; flex:none; }
 .warnbox { background:#fff3e0; border:1px solid #f0c27a; border-radius:10px; padding:12px 14px; margin-bottom:16px; }
@@ -1259,7 +1260,7 @@ async function viewOverview() {
           <span class="badge ${overdue ? 'overdue' : vorg ? 'res' : v.status}">${overdue ? 'überfällig' : vorg ? 'vorgemerkt' : STATUS[v.status] || v.status}</span></div>
         <div class="mut">${fmtKm(v.km_stand)}</div>
         ${r ? `<div class="mut">Mieter: <b style="color:#1b2430">${esc(r.kunde_firma || r.kunde_name)}</b>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}${r.fahrer_name ? `<br>Fahrer: ${esc(r.fahrer_name)}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}` : ''}
-          <br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
+          ${r.auftrag_nr ? `<br>Auftrag: <b style="color:#1b2430">${esc(r.auftrag_nr)}</b>` : ''}<br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
         ${v.res.map((x) => { const due = new Date(x.start_at) < endOfDay; return `<div class="resv ${due ? 'due' : ''}"><span class="badge res">vorgemerkt</span> <a href="#/vorgang/${x.id}"><b>${esc(kundeLabel(x))}</b></a>${x.fahrer_name ? ', ' + esc(x.fahrer_name) : ''}
           ${x.buero_pending ? ' <span class="mut">(noch nicht am Tablet)</span>' : ''}
           <br>${fmtDT(x.start_at)} bis ${x.geplant_bis ? fmtDT(x.geplant_bis) : 'offen'}${due && !r ? ` <a class="btn ok small no-buero" href="#/checkout/${v.id}?res=${x.id}">Ausgeben</a>` : ''}</div>`; }).join('')}
@@ -1310,7 +1311,7 @@ async function viewCheckout(vehicleId, q = {}) {
       <div class="row">${inp('kunde_firma', 'Firma')}${inp('kunde_name', 'Name / Ansprechpartner')}</div>
       <div class="row">${inp('kunde_strasse', 'Straße & Hausnummer')}${inp('kunde_plz', 'PLZ', 'text', 'inputmode="numeric"')}${inp('kunde_ort', 'Ort')}</div>
       <div class="row">${inp('kunde_telefon', 'Telefon', 'tel')}${inp('kunde_email', 'E-Mail', 'email')}${inp('kunde_nr', 'Kunden-Nr.')}</div>
-      <div class="row">${inp('kunde_fahrzeug', 'Kennz. Kundenfahrzeug', 'text', 'style="text-transform:uppercase"')}${inp('auftrag_nr', 'Auftrags-Nr.')}${inp('zweck', 'Zweck', 'text', 'placeholder="z.B. Werkstattersatz"')}</div>
+      <div class="row">${inp('kunde_fahrzeug', 'Kennz. Kundenfahrzeug', 'text', 'style="text-transform:uppercase"')}${inp('auftrag_nr', 'Werkstattauftrag (Auftrags-Nr.)')}${inp('zweck', 'Zweck', 'text', 'placeholder="z.B. Werkstattersatz"')}</div>
     </div>
     <div class="card"><h2>Fahrer</h2>
       <div id="fChips"></div>
@@ -1526,6 +1527,7 @@ async function viewCheckin(id) {
     <div>Fahrer</div><div>${r.fahrer_name ? esc(r.fahrer_name) : '<input name="fahrer_name" form="f" placeholder="nachtragen, falls bekannt" style="max-width:320px;margin:0">'}</div>
     <div>Ausgabe</div><div>${fmtDT(r.start_at)}${r.schluessel_bereit ? ' <span class="badge res">Schlüssel bereitgelegt</span>' : ''}</div>
     <div>Vereinbart bis</div><div>${fmtDT(r.geplant_bis) || '-'}</div>
+    <div>Werkstattauftrag</div><div><b>${esc(r.auftrag_nr || '-')}</b></div>
     <div>Km bei Ausgabe</div><div>${fmtKm(r.out_km) || '-'}</div>
     <div>Tank bei Ausgabe</div><div>${r.out_tank ?? '-'}/8</div>
   </div></div>
@@ -1614,7 +1616,7 @@ async function viewRentals() {
       .sort((a, b) => b.id - a.id);
     const ok = (r) => { if (r.status === 'reserviert') return '-'; const p = r.status === 'offen' ? 'out_' : 'in_'; return `${r[p + 'mail'] ? '✔' : '<span style="color:var(--bad)">✖</span>'} / ${r[p + 'cloud'] ? '✔' : '<span style="color:var(--bad)">✖</span>'}`; };
     $('#list').innerHTML = list.length ? `<table><tr><th>Nr.</th><th>Fahrzeug</th><th>Mieter / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Km</th><th>Mail/Cloud</th></tr>
-      ${list.map((r) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(vmap[r.vehicle_id]?.kennzeichen)}</b></td>
+      ${list.map((r) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(vmap[r.vehicle_id]?.kennzeichen)}</b>${r.auftrag_nr ? `<br><span class="mut">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</td>
         <td>${esc(r.kunde_firma || r.kunde_name)}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
         <td>${fmtDT(r.start_at)}</td>
         <td>${r.status === 'reserviert' ? `<span class="badge res">vorgemerkt</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : r.status === 'offen' ? `<span class="badge vermietet">offen</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : fmtDT(r.in_at)}${r.in_neue_schaeden ? '<br><span class="badge bad">neue Schäden</span>' : ''}</td>
@@ -1658,7 +1660,7 @@ async function viewRental(id) {
   const cloudBtn = !autoCloud || cloudStuck;
   const stat = (label, val) => `<div class="status-line ${val ? 'ok' : ''}">${label}: ${val ? 'erledigt am ' + fmtDT(val) : '<b>noch offen</b>'}</div>`;
   app.innerHTML = `<h1>Vorgang ${r.id} <span class="plate">${esc(v.kennzeichen)}</span>
-      <span class="badge ${!done ? (overdue ? 'overdue' : 'vermietet') : ''}">${!done ? (overdue ? 'überfällig' : 'vermietet') : 'abgeschlossen'}</span>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}</h1>
+      <span class="badge ${!done ? (overdue ? 'overdue' : 'vermietet') : ''}">${!done ? (overdue ? 'überfällig' : 'vermietet') : 'abgeschlossen'}</span>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}${r.auftrag_nr ? ` <span class="badge auftrag">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</h1>
     <div class="card" id="freiCard">${freiBox(r.kostenlos)}<p class="mut" style="margin:-6px 0 0">Kann jederzeit nachgetragen werden. Zählt für die Auswertung, der unterschriebene Vertrag bleibt wie er ist.${r.kostenlos_pending ? ' <b>Änderung vom Büro, noch nicht am Tablet.</b>' : ''}</p></div>
     <div class="card"><h2>${done ? 'Rücknahme-Vertrag' : 'Ausgabe-Vertrag'}${Buero.on ? '' : ' senden'}</h2>
       <div class="send">
@@ -1676,7 +1678,8 @@ async function viewRental(id) {
       <div>Firma</div><div>${esc(r.kunde_firma || '-')}</div><div>Name</div><div>${esc(r.kunde_name || '-')}</div>
       <div>Anschrift</div><div>${esc([r.kunde_strasse, [r.kunde_plz, r.kunde_ort].filter(Boolean).join(' ')].filter(Boolean).join(', ') || '-')}</div>
       <div>Telefon / E-Mail</div><div>${esc([r.kunde_telefon, r.kunde_email].filter(Boolean).join(' / ') || '-')}</div>
-      <div>Kunden-/Auftrags-Nr.</div><div>${esc([r.kunde_nr, r.auftrag_nr].filter(Boolean).join(' / ') || '-')}</div>
+      <div>Werkstattauftrag</div><div><b>${esc(r.auftrag_nr || '-')}</b>${r.zweck ? ' (' + esc(r.zweck) + ')' : ''}</div>
+      <div>Kunden-Nr.</div><div>${esc(r.kunde_nr || '-')}</div>
       <div>Kundenfahrzeug</div><div>${esc(r.kunde_fahrzeug || '-')}</div>
       <div>Fahrer</div><div>${esc(r.fahrer_name || '-')}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}</div>
       <div>Führerschein</div><div>${esc([r.fuehrerschein_nr, r.fuehrerschein_klasse].filter(Boolean).join(', ') || '-')}</div>
@@ -1736,7 +1739,7 @@ function cloudCard(r, st) {
 async function viewReservation(r, v, photos) {
   const busyV = (await vehiclesWithRental()).find((x) => x.id === r.vehicle_id)?.rental;
   const cust = r.customer_id ? await DB.get('customers', r.customer_id) : null;
-  app.innerHTML = `<h1>Vormerkung ${r.id} <span class="plate">${esc(v.kennzeichen)}</span> <span class="badge res">vorgemerkt</span>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}</h1>
+  app.innerHTML = `<h1>Vormerkung ${r.id} <span class="plate">${esc(v.kennzeichen)}</span> <span class="badge res">vorgemerkt</span>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}${r.auftrag_nr ? ` <span class="badge auftrag">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</h1>
     ${cust?.gesperrt ? '<div class="warnbox">Im Kundenstamm ist für diesen Kunden „Auftragsanlage sperren“ gesetzt.</div>' : ''}
     <div class="card"><div class="kv">
       <div>Fahrzeug</div><div>${esc(v.kennzeichen)} ${esc([v.marke, v.modell].filter(Boolean).join(' '))}</div>
@@ -1746,7 +1749,7 @@ async function viewReservation(r, v, photos) {
       <div>Telefon / E-Mail</div><div>${esc([r.kunde_telefon, r.kunde_email].filter(Boolean).join(' / ') || '-')}</div>
       <div>Fahrer</div><div>${esc(r.fahrer_name || '-')}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}</div>
       <div>Führerschein</div><div>${esc([r.fuehrerschein_nr, r.fuehrerschein_klasse].filter(Boolean).join(', ') || '-')}</div>
-      <div>Auftrag / Zweck</div><div>${esc([r.auftrag_nr, r.zweck].filter(Boolean).join(' / ') || '-')}</div>
+      <div>Werkstattauftrag</div><div><b>${esc(r.auftrag_nr || '-')}</b>${r.zweck ? ' (' + esc(r.zweck) + ')' : ''}</div>
       <div>Bemerkung</div><div>${esc(r.out_bemerkung || '-')}</div>
       <div>Angelegt</div><div>${fmtDT(r.created_at)}${r.buero_pending || r.buero_id ? ' im Büro' : ''}</div>
     </div>
@@ -1823,7 +1826,7 @@ async function viewReport(q = {}) {
     body = `<div class="card"><h2>Kunden im ${esc(titel)}</h2>${kList.length ? `<table><tr><th>Kunde</th><th>Vermietungen</th><th>Tage</th><th>davon kostenlos</th><th>Fahrzeuge</th></tr>
       ${kList.map((k) => `<tr><td>${k.cid ? `<a href="#/kunde/${k.cid}">${esc(k.label)}</a>` : esc(k.label)}</td><td>${k.n}</td><td>${k.tage}</td><td>${k.frei ? `<span class="badge frei">${k.frei}</span>` : '-'}</td><td>${esc([...k.kz].join(', '))}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vermietungen in diesem Monat.</p>'}</div>
       ${mieten.length ? `<div class="card"><h2>Alle Vermietungen</h2><table><tr><th>Nr.</th><th>Fahrzeug</th><th>Kunde / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Tage im Monat</th></tr>
-      ${mieten.map(({ r, tage }) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(plate(r))}</b></td><td>${esc(kundeLabel(r))}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
+      ${mieten.map(({ r, tage }) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(plate(r))}</b>${r.auftrag_nr ? `<br><span class="mut">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</td><td>${esc(kundeLabel(r))}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
         <td>${fmtDT(r.start_at)}</td><td>${r.status === 'abgeschlossen' ? fmtDT(r.in_at) : '<span class="badge vermietet">offen</span>'}</td><td>${tage}</td></tr>`).join('')}</table></div>` : ''}`;
   }
   const auslast = vs.filter((v) => v.aktiv !== false).map((v) => {
