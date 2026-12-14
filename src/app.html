@@ -1565,7 +1565,8 @@ async function viewCheckin(id) {
     <div>Fahrer</div><div>${r.fahrer_name ? esc(r.fahrer_name) : '<input name="fahrer_name" form="f" placeholder="nachtragen, falls bekannt" style="max-width:320px;margin:0">'}</div>
     <div>Ausgabe</div><div>${fmtDT(r.start_at)}${r.schluessel_bereit ? ' <span class="badge res">Schlüssel bereitgelegt</span>' : ''}</div>
     <div>Vereinbart bis</div><div>${fmtDT(r.geplant_bis) || '-'}</div>
-    <div>Werkstattauftrag</div><div><b>${esc(r.auftrag_nr || '-')}</b></div>
+    <div>Werkstattauftrag</div><div>${r.auftrag_nr ? `<b>${esc(r.auftrag_nr)}</b>` : `<input name="auftrag_nr" id="aufCheckin" form="f" inputmode="numeric" placeholder="Auftrags-Nr. eintragen" style="max-width:320px;margin:0;border:3px solid var(--bad)">
+      <div style="color:var(--bad);font-weight:700;margin-top:4px">Pflichtfeld: ohne Auftragsnummer kein Check-In.</div>`}</div>
     <div>Km bei Ausgabe</div><div>${fmtKm(r.out_km) || '-'}</div>
     <div>Tank bei Ausgabe</div><div>${r.out_tank ?? '-'}/8</div>
   </div></div>
@@ -1604,11 +1605,27 @@ async function viewCheckin(id) {
   const sigK = new SignaturePad($('#sigK')), sigV = new SignaturePad($('#sigV'));
   $$('[data-clear]').forEach((b) => b.onclick = () => (b.dataset.clear === 'sigK' ? sigK : sigV).clear());
   f.in_km.oninput = () => { $('#kmInfo').textContent = f.in_km.value ? `Gefahren: ${(Number(f.in_km.value) - (r.out_km || 0)).toLocaleString('de-DE')} km` : ''; };
-  $('#schluessel').onchange = () => $('#kundeSig').classList.toggle('hide', $('#schluessel').checked);
+  // Schlüssel eingeworfen: genaue Zeit unbekannt, deshalb Vortag 23:59 als Rückgabe vorschlagen (kann geändert werden)
+  let inAtVorher = null, inAtVorschlag = null;
+  $('#schluessel').onchange = () => {
+    const an = $('#schluessel').checked;
+    $('#kundeSig').classList.toggle('hide', an);
+    if (an) {
+      const v = new Date(); v.setDate(v.getDate() - 1); v.setHours(23, 59, 0, 0);
+      if (r.start_at && v < new Date(r.start_at)) return;
+      inAtVorher = f.in_at.value; inAtVorschlag = toLocalInput(v);
+      f.in_at.value = inAtVorschlag; f.in_at.onchange();
+      toast('Rückgabe auf gestern 23:59 gesetzt (Schlüssel eingeworfen). Bitte oben prüfen.');
+    } else if (inAtVorschlag && f.in_at.value === inAtVorschlag) {
+      f.in_at.value = inAtVorher; f.in_at.onchange(); inAtVorschlag = null;
+    }
+  };
   f.in_at.onchange = () => { if (f.in_at.value) f.in_tage.value = kalendertage(r.start_at, f.in_at.value); };
   f.onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(f));
+    const auftrag = (r.auftrag_nr || fd.auftrag_nr || '').trim();
+    if (!auftrag) { toast('Werkstattauftrag (Auftrags-Nr.) fehlt. Ohne Auftragsnummer ist kein Check-In möglich.', true); $('#aufCheckin')?.focus(); $('#aufCheckin')?.scrollIntoView({ block: 'center' }); return; }
     if (s.in_tank == null) return toast('Tankinhalt auswählen', true);
     if (r.out_km != null && int(fd.in_km) < r.out_km) return toast(`Km-Stand kleiner als bei Ausgabe (${r.out_km})`, true);
     const ohne = $('#schluessel').checked;
@@ -1628,6 +1645,7 @@ async function viewCheckin(id) {
         in_signatur: sk, in_sig_vermieter: sv, in_schluessel: ohne || undefined,
       });
       if (!r.fahrer_name && (fd.fahrer_name || '').trim()) r.fahrer_name = fd.fahrer_name.trim();
+      r.auftrag_nr = auftrag;
       await DB.put('rentals', r);
       const veh = await DB.get('vehicles', r.vehicle_id);
       if (r.in_km != null) veh.km_stand = r.in_km;
