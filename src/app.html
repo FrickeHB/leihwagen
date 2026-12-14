@@ -289,6 +289,12 @@ const Sync = {
     DB.silent = true;
     try {
       for (const e of list) {
+        // nachträglich kostenlos / nicht kostenlos (vom Büro-PC), für jeden Vorgang
+        if (e.op === 'kostenlos') {
+          const cur = rs.find((r) => r.id === e.rental_id);
+          if (cur) { setKostenlos(cur, e.wert); await DB.put('rentals', cur); n++; }
+          continue;
+        }
         // Änderung oder Löschung einer Vormerkung, die schon auf dem Tablet liegt (rental_id = Tablet-ID)
         if (e.rental_id != null) {
           const cur = rs.find((r) => r.id === e.rental_id);
@@ -559,6 +565,11 @@ const Buero = {
         const all = ev.target.result;
         all.filter((r) => r.buero_pending).forEach((r) => os.delete(r.id));
         list.forEach((e) => {
+          if (e.op === 'kostenlos') {
+            const cur = all.find((r) => r.id === e.rental_id);
+            if (cur) os.put({ ...cur, kostenlos: e.wert, kostenlos_pending: true });
+            return;
+          }
           if (e.rental_id != null) {
             // Änderung an einer Tablet-Vormerkung: nur zeigen, solange sie dort noch vorgemerkt ist
             const cur = all.find((r) => r.id === e.rental_id);
@@ -602,7 +613,8 @@ const Buero = {
       }
       if (entry) { if (idx >= 0) list[idx] = entry; else list.push(entry); } else list.splice(idx, 1);
       return list;
-    }, `Büro: Vormerkung ${id} ${entry && entry.op !== 'del' ? 'gespeichert' : 'gelöscht'}`);
+    }, entry?.op === 'kostenlos' ? `Büro: Vorgang ${entry.rental_id} ${entry.wert ? 'kostenlos' : 'nicht kostenlos'}`
+      : `Büro: Vormerkung ${id} ${entry && entry.op !== 'del' ? 'gespeichert' : 'gelöscht'}`);
     await Buero.applyPending(list);
     await Buero.setInfo({ pendingSha: sha });
   },
@@ -822,6 +834,11 @@ function findCustomer(all, r) {
 }
 // Kostenlose Vermietung: Schalter oben im Formular und Text im Vertrag
 const gebuehrText = (st, frei) => (frei ? 'Die Nutzung des Fahrzeugs ist für den Kunden kostenlos.' : `Pro angebrochenen Kalendertag wird eine Gebühr von ${st.tagesgebuehr} € fällig.`);
+// Nachträglich umstellen: der unterschriebene Vertrag behält seinen Text (kostenlos_vertrag)
+function setKostenlos(r, wert) {
+  if (r.kostenlos_vertrag === undefined && r.status !== 'reserviert') r.kostenlos_vertrag = !!r.kostenlos;
+  r.kostenlos = !!wert;
+}
 const freiBox = (on, form) => `<label class="frei-box ${on ? 'on' : ''}" id="freiBox"><input type="checkbox" id="kostenlos" ${form ? `form="${form}"` : ''} ${on ? 'checked' : ''}
   onchange="this.parentNode.classList.toggle('on', this.checked); const g = document.getElementById('gebText'); if (g) getSettings().then((st) => { g.textContent = gebuehrText(st, this.checked); })"> Kostenlose Vermietung (Kunde zahlt nichts)</label>`;
 const kundeLabel = (c) => [c.kunde_firma, c.kunde_name].filter(Boolean).join(' / ') || '(ohne Namen)';
@@ -1035,7 +1052,7 @@ async function buildPdf(r) {
   cell(L, y, W, 30, 'VEREINBARUNG', { bold: true, size: 12 });
   y += 30;
   doc.setLineWidth(0.7); doc.rect(L, y, W / 2, 42); doc.rect(L + W / 2, y, W / 2, 42);
-  font(9.5); T(gebuehrText(st, r.kostenlos), L + 6, y + 8, { w: W / 2 - 12 });
+  font(9.5); T(gebuehrText(st, r.kostenlos_vertrag ?? r.kostenlos), L + 6, y + 8, { w: W / 2 - 12 });
   const nachgetankt = done && r.in_liter > 0;
   checkbox(L + W / 2 + 6, y + 8, nachgetankt);
   font(9.5); T('Fahrzeug musste nachgetankt werden.', L + W / 2 + 24, y + 9);
@@ -1565,7 +1582,7 @@ async function viewCheckin(id) {
       const liter = parseFloat(String(fd.in_liter || '').replace(',', '.'));
       r.in_schaeden = await savePhotos(r.id, 'checkin', fotos, schaeden);
       Object.assign(r, {
-        status: 'abgeschlossen', kostenlos: $('#kostenlos').checked, in_at: fromLocalInput(fd.in_at) || new Date().toISOString(), in_km: int(fd.in_km), in_tank: s.in_tank,
+        status: 'abgeschlossen', kostenlos: $('#kostenlos').checked, kostenlos_vertrag: undefined, in_at: fromLocalInput(fd.in_at) || new Date().toISOString(), in_km: int(fd.in_km), in_tank: s.in_tank,
         in_liter: isNaN(liter) ? null : liter, in_tage: int(fd.in_tage), in_sauber_innen: s.in_sauber_innen, in_sauber_aussen: s.in_sauber_aussen,
         in_neue_schaeden: r.in_schaeden.some((d) => d.neu), in_bemerkung: fd.in_bemerkung, in_mitarbeiter: fd.in_mitarbeiter,
         in_signatur: sk, in_sig_vermieter: sv, in_schluessel: ohne || undefined,
@@ -1642,6 +1659,7 @@ async function viewRental(id) {
   const stat = (label, val) => `<div class="status-line ${val ? 'ok' : ''}">${label}: ${val ? 'erledigt am ' + fmtDT(val) : '<b>noch offen</b>'}</div>`;
   app.innerHTML = `<h1>Vorgang ${r.id} <span class="plate">${esc(v.kennzeichen)}</span>
       <span class="badge ${!done ? (overdue ? 'overdue' : 'vermietet') : ''}">${!done ? (overdue ? 'überfällig' : 'vermietet') : 'abgeschlossen'}</span>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}</h1>
+    <div class="card" id="freiCard">${freiBox(r.kostenlos)}<p class="mut" style="margin:-6px 0 0">Kann jederzeit nachgetragen werden. Zählt für die Auswertung, der unterschriebene Vertrag bleibt wie er ist.${r.kostenlos_pending ? ' <b>Änderung vom Büro, noch nicht am Tablet.</b>' : ''}</p></div>
     <div class="card"><h2>${done ? 'Rücknahme-Vertrag' : 'Ausgabe-Vertrag'}${Buero.on ? '' : ' senden'}</h2>
       <div class="send">
         <button class="btn no-buero" data-share="mail">Per E-Mail senden</button>
@@ -1681,6 +1699,19 @@ async function viewRental(id) {
     <div class="actions no-buero"><button class="btn bad small" id="delR">Vorgang löschen</button></div>`;
   $$('[data-share]').forEach((b) => b.onclick = () => shareContract(r, b.dataset.share));
   $$('[data-mark]').forEach((b) => b.onclick = async () => { r[P + b.dataset.mark] = new Date().toISOString(); await DB.put('rentals', r); route(); });
+  $('#kostenlos').addEventListener('change', async () => {
+    const wert = $('#kostenlos').checked;
+    if (Buero.on) {
+      busy(true, 'Wird an GitHub gesendet...');
+      try {
+        await Buero.write('k' + r.id, { id: 'k' + r.id, rental_id: r.id, op: 'kostenlos', wert, geaendert: new Date().toISOString() }, false, true);
+        busy(false); toast(wert ? 'Als kostenlos markiert. Das Tablet übernimmt das bei der nächsten Verbindung.' : 'Markierung entfernt');
+      } catch (err) { busy(false); toast(err.message, true); }
+      route(); return;
+    }
+    setKostenlos(r, wert); await DB.put('rentals', r);
+    toast(wert ? 'Als kostenlos markiert' : 'Markierung entfernt'); route();
+  });
   if ($('#saveBis')) $('#saveBis').onclick = async () => { r.geplant_bis = fromLocalInput($('#bis').value); await DB.put('rentals', r); toast('Gespeichert'); };
   $('#delR').onclick = async () => {
     if (!confirm(`Vorgang ${r.id} mit allen Fotos endgültig löschen?`)) return;
