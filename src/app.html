@@ -1659,7 +1659,7 @@ async function viewCheckin(id) {
 
 // ================= Vorgänge =================
 async function viewRentals() {
-  const [rs, vs] = await Promise.all([DB.all('rentals'), DB.all('vehicles')]);
+  const [rs, vs, st] = await Promise.all([DB.all('rentals'), DB.all('vehicles'), getSettings()]);
   const vmap = Object.fromEntries(vs.map((v) => [v.id, v]));
   app.innerHTML = `<h1>Vorgänge</h1><div class="card"><div class="row">
     <label>Suche<input id="q" placeholder="Kunde, Fahrer, Kennzeichen, Auftrag"></label>
@@ -1671,17 +1671,18 @@ async function viewRentals() {
     const list = cur = rs.filter((r) => (!stv || r.status === stv) && (!q || [r.kunde_firma, r.kunde_name, r.fahrer_name, vmap[r.vehicle_id]?.kennzeichen, r.auftrag_nr].some((x) => (x || '').toLowerCase().includes(q))))
       .sort((a, b) => b.id - a.id);
     const ok = (r) => { if (r.status === 'reserviert') return '-'; const p = r.status === 'offen' ? 'out_' : 'in_'; return `${r[p + 'mail'] ? '✔' : '<span style="color:var(--bad)">✖</span>'} / ${r[p + 'cloud'] ? '✔' : '<span style="color:var(--bad)">✖</span>'}`; };
-    $('#list').innerHTML = list.length ? `<table><tr><th>Nr.</th><th>Fahrzeug</th><th>Mieter / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Km</th><th>Mail/Cloud</th></tr>
+    $('#list').innerHTML = list.length ? `<table><tr><th>Nr.</th><th>Fahrzeug</th><th>Mieter / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Km</th><th class="num">Kosten netto</th><th>Mail/Cloud</th></tr>
       ${list.map((r) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(vmap[r.vehicle_id]?.kennzeichen)}</b>${r.auftrag_nr ? `<br><span class="mut">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</td>
         <td>${esc(r.kunde_firma || r.kunde_name)}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
         <td>${fmtDT(r.start_at)}</td>
         <td>${r.status === 'reserviert' ? `<span class="badge res">vorgemerkt</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : r.status === 'offen' ? `<span class="badge vermietet">offen</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : fmtDT(r.in_at)}${r.in_neue_schaeden ? '<br><span class="badge bad">neue Schäden</span>' : ''}</td>
         <td>${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'}</td>
+        <td class="num">${r.status === 'abgeschlossen' ? (() => { const k = kosten(r, st); return `<b>${fmtEur(k.summe)}</b>${r.kostenlos ? '<br><span class="badge frei">kostenlos</span>' : ''}${k.zusatz ? `<br><span class="mut">inkl. Zusatz ${fmtEur(k.zusatz)}</span>` : ''}`; })() : '-'}</td>
         <td>${ok(r)}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vorgänge.</p>';
     $$('#list tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/vorgang/${tr.dataset.id}`));
   };
   $('#q').oninput = draw; $('#st').onchange = draw;
-  $('#csv').onclick = async () => download(rentalsCsv(cur, vmap, await getSettings()), `Leihwagen-Vorgaenge_${new Date().toISOString().slice(0, 10)}.csv`);
+  $('#csv').onclick = () => download(rentalsCsv(cur, vmap, st), `Leihwagen-Vorgaenge_${new Date().toISOString().slice(0, 10)}.csv`);
   draw();
 }
 // CSV für Excel: Semikolon, UTF-8 mit BOM, deutsche Zahlen
