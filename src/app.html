@@ -81,6 +81,7 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .badge.auftrag { background:#fff; color:var(--txt); border:1px solid #9aa4b2; }
 .badge.frei { background:#e9f6ee; color:var(--ok); border:1px solid #b9e0c6; }
 .check input { width:24px; height:24px; margin:0; flex:none; }
+td.num { text-align:right; white-space:nowrap; }
 .overdue-box { background:var(--bad); color:#fff; border:3px solid #7a0a10; border-radius:10px; padding:12px 16px; margin-bottom:16px; font-size:17px; }
 .overdue-box a { color:#fff; display:block; padding:6px 0; border-top:1px solid rgba(255,255,255,.35); text-decoration:none; } .overdue-box a:first-of-type { border-top:0; }
 .overdue-box .bis { opacity:.85; font-size:15px; }
@@ -186,6 +187,7 @@ const DEFAULTS = {
   empfaenger_email: '',
   cloud_link: '',
   tagesgebuehr: '35,00',
+  tankpauschale: '25,00',
   vereinbarung: [
     'Bei nicht voll nachgefülltem Tank wird bei Abgabe des Fahrzeuges eine Service-Pauschale von 25,00 € fällig + angefallene Tankrechnung.',
     'Das Fahrzeug kann nur bei Vorlage eines gültigen Führerscheins übergeben werden.',
@@ -297,9 +299,9 @@ const Sync = {
     try {
       for (const e of list) {
         // nachträglich kostenlos / nicht kostenlos (vom Büro-PC), für jeden Vorgang
-        if (e.op === 'kostenlos' || e.op === 'auftrag') {
+        if (e.op === 'kostenlos' || e.op === 'auftrag' || e.op === 'kosten') {
           const cur = rs.find((r) => r.id === e.rental_id);
-          if (cur) { if (e.op === 'kostenlos') setKostenlos(cur, e.wert); else cur.auftrag_nr = e.wert; await DB.put('rentals', cur); n++; }
+          if (cur) { if (e.op === 'kostenlos') setKostenlos(cur, e.wert); else if (e.op === 'kosten') cur.zusatz = e.wert || undefined; else cur.auftrag_nr = e.wert; await DB.put('rentals', cur); n++; }
           continue;
         }
         // Änderung oder Löschung einer Vormerkung, die schon auf dem Tablet liegt (rental_id = Tablet-ID)
@@ -572,10 +574,11 @@ const Buero = {
         const all = ev.target.result;
         all.filter((r) => r.buero_pending).forEach((r) => os.delete(r.id));
         list.forEach((e) => {
-          if (e.op === 'kostenlos' || e.op === 'auftrag') {
+          if (e.op === 'kostenlos' || e.op === 'auftrag' || e.op === 'kosten') {
             const cur = all.find((r) => r.id === e.rental_id);
             if (!cur) return;
             if (e.op === 'kostenlos') Object.assign(cur, { kostenlos: e.wert, kostenlos_pending: true });
+            else if (e.op === 'kosten') Object.assign(cur, { zusatz: e.wert || undefined, zusatz_pending: true });
             else Object.assign(cur, { auftrag_nr: e.wert, auftrag_pending: true });
             os.put(cur);
             return;
@@ -625,6 +628,7 @@ const Buero = {
       return list;
     }, entry?.op === 'kostenlos' ? `Büro: Vorgang ${entry.rental_id} ${entry.wert ? 'kostenlos' : 'nicht kostenlos'}`
       : entry?.op === 'auftrag' ? `Büro: Vorgang ${entry.rental_id} Auftrag ${entry.wert || 'entfernt'}`
+      : entry?.op === 'kosten' ? `Büro: Vorgang ${entry.rental_id} Zusatzkosten`
       : `Büro: Vormerkung ${id} ${entry && entry.op !== 'del' ? 'gespeichert' : 'gelöscht'}`);
     await Buero.applyPending(list);
     await Buero.setInfo({ pendingSha: sha });
@@ -856,6 +860,19 @@ function dauerText(ms) {
   if (std < 48) return `${std} Std.`;
   const t = Math.floor(std / 24), rest = std % 24;
   return `${t} Tage${rest ? ' ' + rest + ' Std.' : ''}`;
+}
+// Kosten (nur intern, netto): angebrochene Kalendertage x Tagessatz + Zusatzkosten nach dem Check-In
+const euro = (x) => { if (typeof x === 'number') return x; let t = String(x ?? '').trim().replace(/[€\s]/g, ''); if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); const n = parseFloat(t); return isNaN(n) ? 0 : n; };
+const fmtEur = (n) => n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+const ZUSATZ = [['tankpauschale', 'Service-Pauschale Nachtanken'], ['tankrechnung', 'Tankrechnung'], ['reinigung', 'Reinigung'], ['waesche', 'Autowäsche'], ['sonstiges', 'Sonstiges']];
+function kosten(r, st, jetzt = new Date()) {
+  const done = r.status === 'abgeschlossen';
+  const satz = euro(r.tagessatz ?? st.tagesgebuehr);
+  const tage = r.status === 'reserviert' ? 0 : done ? (r.in_tage || kalendertage(r.start_at, r.in_at) || 0) : (kalendertage(r.start_at, jetzt) || 0);
+  const miete = r.kostenlos ? 0 : Math.round(tage * satz * 100) / 100;
+  const z = r.zusatz || {};
+  const zusatz = ZUSATZ.reduce((t, [k]) => t + euro(z[k]), 0);
+  return { satz, tage, miete, zusatz, summe: Math.round((miete + zusatz) * 100) / 100, done };
 }
 // Kostenlose Vermietung: Schalter oben im Formular und Text im Vertrag
 const gebuehrText = (st, frei) => (frei ? 'Die Nutzung des Fahrzeugs ist für den Kunden kostenlos.' : `Pro angebrochenen Kalendertag wird eine Gebühr von ${st.tagesgebuehr} € fällig.`);
@@ -1521,7 +1538,7 @@ async function viewCheckout(vehicleId, q = {}) {
     busy(true, 'Wird gespeichert...');
     try {
       base.customer_id = await upsertCustomer(base, customerId);
-      const r = { ...base, status: 'offen', vorgemerkt_am: res ? res.created_at : undefined,
+      const r = { ...base, status: 'offen', vorgemerkt_am: res ? res.created_at : undefined, tagessatz: st.tagesgebuehr,
         out_km: int(fd.out_km), out_tank: s.out_tank, out_sauber_innen: s.out_sauber_innen, out_sauber_aussen: s.out_sauber_aussen,
         out_signatur: sk, out_sig_vermieter: sv, schluessel_bereit: ohne || undefined };
       if (!res) r.created_at = new Date().toISOString();
@@ -1652,11 +1669,13 @@ async function viewRentals() {
     $$('#list tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/vorgang/${tr.dataset.id}`));
   };
   $('#q').oninput = draw; $('#st').onchange = draw;
-  $('#csv').onclick = () => download(rentalsCsv(cur, vmap), `Leihwagen-Vorgaenge_${new Date().toISOString().slice(0, 10)}.csv`);
+  $('#csv').onclick = async () => download(rentalsCsv(cur, vmap, await getSettings()), `Leihwagen-Vorgaenge_${new Date().toISOString().slice(0, 10)}.csv`);
   draw();
 }
 // CSV für Excel: Semikolon, UTF-8 mit BOM, deutsche Zahlen
-function rentalsCsv(list, vmap) {
+function rentalsCsv(list, vmap, st) {
+  const eu = (n) => (n ? n.toFixed(2).replace('.', ',') : '');
+  const kz = (r, key) => eu(euro((r.zusatz || {})[key]));
   const ST = { reserviert: 'vorgemerkt', offen: 'vermietet', abgeschlossen: 'abgeschlossen' };
   const cols = [['Nr.', (r) => r.id], ['Status', (r) => ST[r.status] || r.status], ['Kennzeichen', (r) => vmap[r.vehicle_id]?.kennzeichen],
     ['Fahrzeug', (r) => [vmap[r.vehicle_id]?.marke, vmap[r.vehicle_id]?.modell].filter(Boolean).join(' ')],
@@ -1665,6 +1684,8 @@ function rentalsCsv(list, vmap) {
     ['Ausgabe', (r) => fmtDT(r.start_at)], ['Vereinbart bis', (r) => fmtDT(r.geplant_bis)], ['Rückgabe', (r) => fmtDT(r.in_at)],
     ['Km Ausgabe', (r) => r.out_km], ['Km Rückgabe', (r) => r.in_km], ['Gefahren km', (r) => (r.in_km != null && r.out_km != null ? r.in_km - r.out_km : '')],
     ['Tank Ausgabe (/8)', (r) => r.out_tank], ['Tank Rückgabe (/8)', (r) => r.in_tank], ['Tage', (r) => r.in_tage], ['Kostenlos', (r) => (r.kostenlos ? 'ja' : '')], ['Verspätung', (r) => (verspaetung(r) ? dauerText(verspaetung(r)) : '')],
+    ['Tagessatz netto', (r) => (r.status === 'reserviert' ? '' : eu(kosten(r, st).satz))], ['Miete netto', (r) => (r.status === 'reserviert' ? '' : kosten(r, st).miete.toFixed(2).replace('.', ','))],
+    ...ZUSATZ.map(([key, l]) => [l, (r) => kz(r, key)]), ['Sonstiges wofür', (r) => r.zusatz?.text], ['Gesamt netto', (r) => (r.status === 'reserviert' ? '' : kosten(r, st).summe.toFixed(2).replace('.', ','))],
     ['Neue Schäden', (r) => (r.in_neue_schaeden ? 'ja' : '')], ['Mitarbeiter Ausgabe', (r) => r.out_mitarbeiter], ['Mitarbeiter Rückgabe', (r) => r.in_mitarbeiter]];
   const cell = (v) => { const t = String(v ?? ''); return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   const rows = [cols.map((c) => c[0]), ...list.map((r) => cols.map((c) => c[1](r)))];
@@ -1729,6 +1750,7 @@ async function viewRental(id, q = {}) {
       <div>Tage / nachgetankt</div><div>${r.in_tage ?? '-'} / ${r.in_liter ? String(r.in_liter).replace('.', ',') + ' l' : 'nein'}</div>
       <div>Schäden</div><div>${(r.in_schaeden || []).length ? r.in_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text) + (d.neu ? ' <span class="badge bad">neu</span>' : '')).join('<br>') : 'keine'}</div>
     </div>${phHtml(photos.filter((p) => p.phase === 'checkin'))}</div>` : ''}
+    ${kostenCard(r, st)}
     ${cloudCard(r, st)}
     <div class="actions no-buero"><button class="btn bad small" id="delR">Vorgang löschen</button></div>`;
   $$('[data-share]').forEach((b) => b.onclick = () => shareContract(r, b.dataset.share));
@@ -1761,12 +1783,48 @@ async function viewRental(id, q = {}) {
     setKostenlos(r, wert); await DB.put('rentals', r);
     toast(wert ? 'Als kostenlos markiert' : 'Markierung entfernt'); route();
   });
+  $('#zusSave').onclick = async () => {
+    const zus = {};
+    for (const [k] of ZUSATZ) { const n = k === 'tankpauschale' ? ($('#z_tankpauschale').checked ? euro(st.tankpauschale) : 0) : euro($('#z_' + k).value); if (n) zus[k] = n; }
+    const txt = $('#z_text').value.trim(); if (txt) zus.text = txt;
+    const wert = Object.keys(zus).length ? zus : null;
+    if (JSON.stringify(wert) === JSON.stringify(r.zusatz || null)) return toast('Keine Änderung');
+    if (Buero.on) {
+      busy(true, 'Wird an GitHub gesendet...');
+      try {
+        await Buero.write('z' + r.id, { id: 'z' + r.id, rental_id: r.id, op: 'kosten', wert, geaendert: new Date().toISOString() }, false, true);
+        busy(false); toast('Zusatzkosten gespeichert. Das Tablet übernimmt sie bei der nächsten Verbindung.');
+      } catch (err) { busy(false); toast(err.message, true); }
+      route(); return;
+    }
+    r.zusatz = wert || undefined; await DB.put('rentals', r); toast('Zusatzkosten gespeichert'); route();
+  };
   if ($('#saveBis')) $('#saveBis').onclick = async () => { r.geplant_bis = fromLocalInput($('#bis').value); await DB.put('rentals', r); toast('Gespeichert'); };
   $('#delR').onclick = async () => {
     if (!confirm(`Vorgang ${r.id} mit allen Fotos endgültig löschen?`)) return;
     await DB.tx(['rentals', 'photos'], 'readwrite', (t) => { t.objectStore('rentals').delete(r.id); photos.forEach((p) => t.objectStore('photos').delete(p.id)); });
     toast('Vorgang gelöscht'); location.hash = '#/vorgaenge';
   };
+}
+
+// Kosten im Vorgang (nur intern, kommt nicht in den Vertrag)
+function kostenCard(r, st) {
+  const k = kosten(r, st), z = r.zusatz || {};
+  const num = (v) => (v ? euro(v).toFixed(2).replace('.', ',') : '');
+  const tank = r.status === 'abgeschlossen' ? `Laut Rücknahme: Tank ${r.out_tank ?? '-'}/8 bei Ausgabe, ${r.in_tank ?? '-'}/8 bei Rückgabe${r.in_liter ? ', nachgetankt ' + String(r.in_liter).replace('.', ',') + ' l' : ''}.` : '';
+  return `<div class="card" id="kostenCard"><h2>Kosten (intern, netto)</h2><div class="kv">
+      <div>Miete${k.done ? '' : ' bisher'}</div><div>${r.kostenlos ? `<span class="badge frei">kostenlos</span> 0,00 €` : `${k.tage} ${k.tage === 1 ? 'Tag' : 'Tage'} × ${fmtEur(k.satz)} = <b>${fmtEur(k.miete)}</b>`}</div>
+      ${ZUSATZ.filter(([key]) => z[key]).map(([key, l]) => `<div>${esc(l)}${key === 'sonstiges' && z.text ? ' (' + esc(z.text) + ')' : ''}</div><div>${fmtEur(euro(z[key]))}</div>`).join('')}
+      <div><b>Gesamt</b></div><div><b id="kostenSumme">${fmtEur(k.summe)}</b>${k.done ? '' : ' <span class="mut">(Stand jetzt, Vorgang noch offen)</span>'}</div></div>
+    <h2 style="margin-top:16px">Zusatzkosten</h2>
+    <p class="mut" style="margin-top:-6px">Nach der Rücknahme eintragen. Erscheint nur hier, in der Auswertung und im CSV, nicht im Vertrag.${tank ? ' ' + tank : ''}${r.zusatz_pending ? ' <b>Änderung vom Büro, noch nicht am Tablet.</b>' : ''}</p>
+    <label class="frei-box ${z.tankpauschale ? 'on' : ''}" style="margin-bottom:10px"><input type="checkbox" id="z_tankpauschale" ${z.tankpauschale ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on', this.checked)"> Service-Pauschale Nachtanken (${fmtEur(z.tankpauschale ? euro(z.tankpauschale) : euro(st.tankpauschale))})</label>
+    <div class="row"><label>Tankrechnung (€)<input id="z_tankrechnung" inputmode="decimal" value="${num(z.tankrechnung)}"></label>
+      <label>Reinigung (€)<input id="z_reinigung" inputmode="decimal" value="${num(z.reinigung)}"></label>
+      <label>Autowäsche (€)<input id="z_waesche" inputmode="decimal" value="${num(z.waesche)}"></label></div>
+    <div class="row"><label>Sonstiges (€)<input id="z_sonstiges" inputmode="decimal" value="${num(z.sonstiges)}"></label>
+      <label>Sonstiges, wofür<input id="z_text" value="${esc(z.text || '')}"></label></div>
+    <div class="actions"><button class="btn small" id="zusSave">Zusatzkosten speichern</button></div></div>`;
 }
 
 // Links auf die automatisch abgelegten Verträge in der Fricke-Cloud. Nextcloud kann eine Datei in einer
@@ -1830,7 +1888,7 @@ async function viewReport(q = {}) {
   const ansicht = q.ansicht === 'liste' ? 'liste' : 'kalender';
   const [Y, M] = m.split('-').map(Number);
   const mStart = new Date(Y, M - 1, 1), mEnd = new Date(Y, M, 1), nDays = new Date(Y, M, 0).getDate();
-  const [rs, vs] = await Promise.all([DB.all('rentals'), DB.all('vehicles')]);
+  const [rs, vs, st] = await Promise.all([DB.all('rentals'), DB.all('vehicles'), getSettings()]);
   const vmap = Object.fromEntries(vs.map((v) => [v.id, v]));
   const plate = (r) => vmap[r.vehicle_id]?.kennzeichen || '?';
   const ende = (r) => (r.status === 'abgeschlossen' ? new Date(r.in_at || r.start_at)
@@ -1839,13 +1897,15 @@ async function viewReport(q = {}) {
     .filter((x) => x.a < mEnd && x.b >= mStart).sort((x, y) => x.a - y.a);
   const covers = (x, d) => { const s0 = new Date(Y, M - 1, d), s1 = new Date(Y, M - 1, d + 1); return x.a < s1 && (x.b > s0 || x.a >= s0); };
   const tageIm = (x) => { let n = 0; for (let d = 1; d <= nDays; d++) if (covers(x, d)) n++; return n; };
-  const mieten = items.filter((x) => x.r.status !== 'reserviert').map((x) => ({ ...x, tage: tageIm(x) }));
+  const mieten = items.filter((x) => x.r.status !== 'reserviert').map((x) => ({ ...x, tage: tageIm(x), k: kosten(x.r, st) }));
+  const umsatz = mieten.reduce((t, x) => t + x.k.summe, 0);
   const vorm = items.filter((x) => x.r.status === 'reserviert');
   // je Kunde
   const kunden = {};
   for (const x of mieten) {
     const k = kundeLabel(x.r).trim().toLowerCase(); // nach Namen, auch wenn nur ein Teil mit dem Kundenstamm verknüpft ist
-    const e = kunden[k] || (kunden[k] = { label: kundeLabel(x.r), cid: null, n: 0, tage: 0, frei: 0, spaet: 0, kz: new Set() });
+    const e = kunden[k] || (kunden[k] = { label: kundeLabel(x.r), cid: null, n: 0, tage: 0, frei: 0, spaet: 0, betrag: 0, kz: new Set() });
+    e.betrag += x.k.summe;
     if (verspaetung(x.r) > 0) e.spaet++;
     e.cid = e.cid || x.r.customer_id || null;
     e.n++; e.tage += x.tage; if (x.r.kostenlos) e.frei++; e.kz.add(plate(x.r));
@@ -1870,11 +1930,12 @@ async function viewReport(q = {}) {
     body = `<div class="card"><div class="cal">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((w) => `<div class="wd">${w}</div>`).join('')}${cells.join('')}</div>
       <p class="mut" style="margin-top:10px"><span class="cal-e" style="display:inline-block">vermietet</span> <span class="cal-e res" style="display:inline-block">vorgemerkt</span> <span class="cal-e frei" style="display:inline-block"><span class="eur">0 €</span> kostenlos</span></p></div>`;
   } else {
-    body = `<div class="card"><h2>Kunden im ${esc(titel)}</h2>${kList.length ? `<table><tr><th>Kunde</th><th>Vermietungen</th><th>Tage</th><th>davon kostenlos</th><th>verspätet</th><th>Fahrzeuge</th></tr>
-      ${kList.map((k) => `<tr><td>${k.cid ? `<a href="#/kunde/${k.cid}">${esc(k.label)}</a>` : esc(k.label)}</td><td>${k.n}</td><td>${k.tage}</td><td>${k.frei ? `<span class="badge frei">${k.frei}</span>` : '-'}</td><td>${k.spaet ? `<span class="badge spaet">${k.spaet}</span>` : '-'}</td><td>${esc([...k.kz].join(', '))}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vermietungen in diesem Monat.</p>'}</div>
-      ${mieten.length ? `<div class="card"><h2>Alle Vermietungen</h2><table><tr><th>Nr.</th><th>Fahrzeug</th><th>Kunde / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Tage im Monat</th></tr>
-      ${mieten.map(({ r, tage }) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(plate(r))}</b>${r.auftrag_nr ? `<br><span class="mut">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</td><td>${esc(kundeLabel(r))}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
-        <td>${fmtDT(r.start_at)}</td><td>${r.status === 'abgeschlossen' ? fmtDT(r.in_at) : '<span class="badge vermietet">offen</span>'}${verspaetung(r) ? `<br><span class="badge spaet">${dauerText(verspaetung(r))} zu spät</span>` : ''}</td><td>${tage}</td></tr>`).join('')}</table></div>` : ''}`;
+    body = `<div class="card"><h2>Kunden im ${esc(titel)}</h2>${kList.length ? `<table><tr><th>Kunde</th><th>Vermietungen</th><th>Tage</th><th>davon kostenlos</th><th>verspätet</th><th>Betrag netto</th><th>Fahrzeuge</th></tr>
+      ${kList.map((k) => `<tr><td>${k.cid ? `<a href="#/kunde/${k.cid}">${esc(k.label)}</a>` : esc(k.label)}</td><td>${k.n}</td><td>${k.tage}</td><td>${k.frei ? `<span class="badge frei">${k.frei}</span>` : '-'}</td><td>${k.spaet ? `<span class="badge spaet">${k.spaet}</span>` : '-'}</td><td class="num">${fmtEur(k.betrag)}</td><td>${esc([...k.kz].join(', '))}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vermietungen in diesem Monat.</p>'}</div>
+      ${mieten.length ? `<div class="card"><h2>Alle Vermietungen</h2><table><tr><th>Nr.</th><th>Fahrzeug</th><th>Kunde / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Tage im Monat</th><th>Betrag netto</th></tr>
+      ${mieten.map(({ r, tage, k }) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(plate(r))}</b>${r.auftrag_nr ? `<br><span class="mut">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</td><td>${esc(kundeLabel(r))}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
+        <td>${fmtDT(r.start_at)}</td><td>${r.status === 'abgeschlossen' ? fmtDT(r.in_at) : '<span class="badge vermietet">offen</span>'}${verspaetung(r) ? `<br><span class="badge spaet">${dauerText(verspaetung(r))} zu spät</span>` : ''}</td><td>${tage}</td><td class="num">${fmtEur(k.summe)}${k.zusatz ? `<br><span class="mut">davon Zusatz ${fmtEur(k.zusatz)}</span>` : ''}${k.done ? '' : '<br><span class="mut">bisher</span>'}</td></tr>`).join('')}
+      <tr><td colspan="6"><b>Summe</b></td><td class="num"><b>${fmtEur(umsatz)}</b></td></tr></table></div>` : ''}`;
   }
   const auslast = vs.filter((v) => v.aktiv !== false).map((v) => {
     let n = 0; for (let d = 1; d <= nDays; d++) if (mieten.some((x) => x.r.vehicle_id === v.id && covers(x, d))) n++;
@@ -1891,12 +1952,12 @@ async function viewReport(q = {}) {
       <button class="btn sec small" id="csv">CSV</button><button class="btn sec small" id="druck">Drucken</button>
     </div>
     <div class="stats"><div>Vermietungen<b>${mieten.length}</b></div><div>davon kostenlos<b>${frei.length}</b></div><div>verspätet<b>${mieten.filter((x) => verspaetung(x.r) > 0).length}</b></div>
-      <div>Kunden<b>${kList.length}</b></div><div>Miettage<b>${mieten.reduce((t, x) => t + x.tage, 0)}</b></div><div>Vormerkungen<b>${vorm.length}</b></div></div>
+      <div>Kunden<b>${kList.length}</b></div><div>Miettage<b>${mieten.reduce((t, x) => t + x.tage, 0)}</b></div><div>Vormerkungen<b>${vorm.length}</b></div><div>Betrag netto<b>${fmtEur(umsatz)}</b></div></div>
     ${body}
     <p class="mut">Belegung: ${auslast.join(' · ') || '-'}</p>`;
   $('#mon').onchange = () => { if ($('#mon').value) location.hash = link($('#mon').value, ansicht); };
   $('#druck').onclick = () => window.print();
-  $('#csv').onclick = () => download(rentalsCsv(mieten.map((x) => x.r), vmap), `Leihwagen-Auswertung_${m}.csv`);
+  $('#csv').onclick = () => download(rentalsCsv(mieten.map((x) => x.r), vmap, st), `Leihwagen-Auswertung_${m}.csv`);
   $$('tr[data-id]').forEach((tr) => tr.onclick = () => (location.hash = `#/vorgang/${tr.dataset.id}`));
 }
 
@@ -2176,7 +2237,8 @@ async function viewSettings() {
     <form class="card" id="sf"><h2>Versand & Vertrag</h2>
       <div class="row"><label>Empfänger-E-Mail für Verträge<input name="empfaenger_email" type="email" value="${esc(st.empfaenger_email)}"></label>
       <label>Cloud-Link (Fricke-Cloud Freigabe)<input name="cloud_link" value="${esc(st.cloud_link)}"></label></div>
-      <div class="row"><label>Gebühr pro angebrochenem Kalendertag (€)<input name="tagesgebuehr" value="${esc(st.tagesgebuehr)}"></label></div>
+      <div class="row"><label>Gebühr pro angebrochenem Kalendertag (€)<input name="tagesgebuehr" value="${esc(st.tagesgebuehr)}"></label>
+      <label>Service-Pauschale Nachtanken (€, nur intern)<input name="tankpauschale" value="${esc(st.tankpauschale)}"></label></div>
       <label>Mitarbeiter für die Auswahl bei Ausgabe und Rücknahme (ein Name pro Zeile)<textarea name="mitarbeiter" rows="5" placeholder="leer = Name wird eingetippt">${esc(st.mitarbeiter)}</textarea></label>
       <label>Vereinbarung (eine Zeile pro Punkt, mit "✓" beginnen = Haken statt Punkt)<textarea name="vereinbarung" rows="9">${esc(st.vereinbarung)}</textarea></label>
       <label>Fußzeile im Vertrag<textarea name="fusszeile" rows="4">${esc(st.fusszeile)}</textarea></label>
