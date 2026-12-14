@@ -10,3 +10,5 @@
 - Cloud-Ablage: `Sync.makePdfs()` legt Verträge (letzte 30 Tage, noch nicht in der Cloud) als `pdfs/<Name>.pdf` ins Daten-Repo. Der Job `.github/workflows/cloud.yml` im Daten-Repo lädt sie per WebDAV hoch und schreibt `cloud-hochgeladen.json`; `Sync.applyCloud()` setzt daraus `out_cloud`/`in_cloud`.
 - Kundenänderungen vom Büro-PC landen in `kunden-aenderungen.json` (Einträge mit `base` und `neu`). Das Tablet wendet sie in `Sync.importCustomerEdits()` feldweise an (`mergeCustomerEdit`, Fahrer nach Namen) und löscht die Datei.
 - Vormerkungen, die schon auf dem Tablet liegen, ändert/löscht der PC über Einträge mit `rental_id` und `op` ('put'/'del') in `vormerkungen.json`. Das Tablet übernimmt sie nur, solange die Vormerkung dort noch `reserviert` ist.
+- Kostenlose Vermietung: Feld `kostenlos` am Vorgang (Schalter oben in Check-Out/Vormerken und Check-In). Der Vertrag nennt dann statt der Tagesgebühr "kostenlos" (`gebuehrText`).
+- Auswertung (`#/auswertung?m=JJJJ-MM&ansicht=kalender|liste`, `viewReport`): zählt Ausgaben, die den Monat berühren, Tage = Kalendertage im Monat, Kunden nach Namen zusammengefasst.
