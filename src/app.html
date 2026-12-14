@@ -849,18 +849,12 @@ function findCustomer(all, r) {
 }
 // Verspätung gegenüber "Vereinbart bis": zurückgegeben = Rückgabezeit, noch unterwegs = jetzt. 0 = pünktlich / nicht festgelegt.
 function verspaetung(r, jetzt = Date.now()) {
+  // in ganzen Kalendertagen: erst ab dem Tag nach "Vereinbart bis" verspätet, Stunden zählen nicht
   if (!r.geplant_bis || r.status === 'reserviert') return 0;
-  const ende = r.status === 'abgeschlossen' ? new Date(r.in_at || 0).getTime() : jetzt;
-  return Math.max(0, ende - new Date(r.geplant_bis).getTime());
+  const ende = r.status === 'abgeschlossen' ? (r.in_at || r.geplant_bis) : jetzt;
+  return Math.max(0, kalendertage(r.geplant_bis, ende) - 1);
 }
-function dauerText(ms) {
-  const min = Math.round(ms / 60e3);
-  if (min < 60) return `${min} Min.`;
-  const std = Math.floor(min / 60);
-  if (std < 48) return `${std} Std.`;
-  const t = Math.floor(std / 24), rest = std % 24;
-  return `${t} Tage${rest ? ' ' + rest + ' Std.' : ''}`;
-}
+const dauerText = (tage) => (tage === 1 ? '1 Tag' : `${tage} Tage`);
 // Kosten (nur intern, netto): angebrochene Kalendertage x Tagessatz + Zusatzkosten nach dem Check-In
 const euro = (x) => { if (typeof x === 'number') return x; let t = String(x ?? '').trim().replace(/[€\s]/g, ''); if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); const n = parseFloat(t); return isNaN(n) ? 0 : n; };
 const fmtEur = (n) => n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
@@ -1297,7 +1291,7 @@ async function viewOverview() {
     ${!vs.length ? `<div class="card">Noch keine Fahrzeuge angelegt. <a href="#/einstellungen">Jetzt in den Einstellungen anlegen</a>.</div>` : ''}
     <div class="grid">${vs.filter((v) => v.aktiv !== false || v.rental).map((v) => {
       const r = v.rental;
-      const overdue = r && r.geplant_bis && new Date(r.geplant_bis) < now;
+      const overdue = r && verspaetung(r, now) > 0;
       const vorg = v.status === 'verfuegbar' && v.res.length > 0;
       return `<div class="card veh ${vorg ? 'vorgemerkt' : v.status} ${overdue ? 'overdue' : ''}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="plate">${esc(v.kennzeichen)}</span>
@@ -1699,7 +1693,7 @@ async function viewRental(id, q = {}) {
   if (r.status === 'reserviert') return viewReservation(r, v, photos);
   const done = r.status === 'abgeschlossen';
   const P = done ? 'in_' : 'out_';
-  const overdue = !done && r.geplant_bis && new Date(r.geplant_bis) < Date.now();
+  const overdue = !done && verspaetung(r) > 0;
   const phHtml = (list) => list.length ? `<div class="photos">${list.map((p) => `<div class="ph"><img src="${p.data}" loading="lazy"><div class="cap">${esc(ART[p.art] || p.art)}${p.notiz ? ': ' + esc(p.notiz) : ''}</div></div>`).join('')}</div>` : '<p class="mut">Keine Fotos</p>';
   // Mit GitHub-Sicherung geht der Vertrag automatisch in die Cloud. Den Knopf gibt es nur ohne Sicherung
   // oder wenn der automatische Weg nach 15 Minuten noch nicht durch ist.
