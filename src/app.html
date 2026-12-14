@@ -81,6 +81,10 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .badge.auftrag { background:#fff; color:var(--txt); border:1px solid #9aa4b2; }
 .badge.frei { background:#e9f6ee; color:var(--ok); border:1px solid #b9e0c6; }
 .check input { width:24px; height:24px; margin:0; flex:none; }
+.overdue-box { background:var(--bad); color:#fff; border:3px solid #7a0a10; border-radius:10px; padding:12px 16px; margin-bottom:16px; font-size:17px; }
+.overdue-box a { color:#fff; display:block; padding:6px 0; border-top:1px solid rgba(255,255,255,.35); text-decoration:none; } .overdue-box a:first-of-type { border-top:0; }
+.overdue-box .bis { opacity:.85; font-size:15px; }
+.badge.spaet { background:#fde8e8; color:var(--bad); border:1px solid #f5b9bc; }
 .warnbox { background:#fff3e0; border:1px solid #f0c27a; border-radius:10px; padding:12px 14px; margin-bottom:16px; }
 #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#222; color:#fff; padding:12px 18px; border-radius:10px; opacity:0; transition:.25s; pointer-events:none; z-index:50; max-width:90vw; }
 #toast.show { opacity:.95; } #toast.err { background:var(--bad); }
@@ -839,6 +843,20 @@ function findCustomer(all, r) {
   if (norm(r.kunde_firma)) { const f = all.filter((c) => norm(c.kunde_firma) === norm(r.kunde_firma) && (!r.kunde_nr || !c.kunde_nr)); if (f.length === 1) return f[0]; }
   return null;
 }
+// Verspätung gegenüber "Vereinbart bis": zurückgegeben = Rückgabezeit, noch unterwegs = jetzt. 0 = pünktlich / nicht festgelegt.
+function verspaetung(r, jetzt = Date.now()) {
+  if (!r.geplant_bis || r.status === 'reserviert') return 0;
+  const ende = r.status === 'abgeschlossen' ? new Date(r.in_at || 0).getTime() : jetzt;
+  return Math.max(0, ende - new Date(r.geplant_bis).getTime());
+}
+function dauerText(ms) {
+  const min = Math.round(ms / 60e3);
+  if (min < 60) return `${min} Min.`;
+  const std = Math.floor(min / 60);
+  if (std < 48) return `${std} Std.`;
+  const t = Math.floor(std / 24), rest = std % 24;
+  return `${t} Tage${rest ? ' ' + rest + ' Std.' : ''}`;
+}
 // Kostenlose Vermietung: Schalter oben im Formular und Text im Vertrag
 const gebuehrText = (st, frei) => (frei ? 'Die Nutzung des Fahrzeugs ist für den Kunden kostenlos.' : `Pro angebrochenen Kalendertag wird eine Gebühr von ${st.tagesgebuehr} € fällig.`);
 // Nachträglich umstellen: der unterschriebene Vertrag behält seinen Text (kostenlos_vertrag)
@@ -1248,7 +1266,10 @@ async function viewOverview() {
   const bi = Buero.on ? await Buero.info() : null;
   const lastBackup = gh && ss.at && (!st.letzte_sicherung || ss.at > st.letzte_sicherung) ? ss.at : st.letzte_sicherung;
   const backupAge = lastBackup ? (now - new Date(lastBackup)) / 864e5 : Infinity;
+  const ueber = vs.filter((v) => v.rental && verspaetung(v.rental, now) > 0).sort((a, b) => verspaetung(b.rental, now) - verspaetung(a.rental, now));
   app.innerHTML = `<h1>Leihfahrzeuge</h1>
+    ${ueber.length ? `<div class="overdue-box"><b>⚠ ${ueber.length === 1 ? '1 Fahrzeug ist' : ueber.length + ' Fahrzeuge sind'} überfällig</b>
+      ${ueber.map((v) => `<a href="#/vorgang/${v.rental.id}"><b>${esc(v.kennzeichen)}</b> · ${esc(kundeLabel(v.rental))}${v.rental.fahrer_name ? ', ' + esc(v.rental.fahrer_name) : ''} · <b>${dauerText(verspaetung(v.rental, now))} überfällig</b> <span class="bis">(vereinbart bis ${fmtDT(v.rental.geplant_bis)})</span></a>`).join('')}</div>` : ''}
     ${Buero.on ? `<div class="status-line ${bi.error ? '' : 'ok'}" style="margin-bottom:16px">${gh ? `Stand vom Tablet: <b>${bi.stand ? fmtDT(bi.stand) : 'noch nicht geladen'}</b>${bi.geladen ? ` | zuletzt nachgesehen ${fmtDT(bi.geladen)}` : ''}${bi.error ? `<br>Fehler: ${esc(bi.error)}` : ''}` : 'GitHub ist noch nicht eingerichtet. <a href="#/einstellungen">Einstellungen</a>'}
       <button class="btn sec small" id="bRef" style="margin-left:8px">Aktualisieren</button></div>`
     : Sync.conflict ? `<div class="warnbox"><b>In GitHub liegt ein anderer Datenstand</b> (vom ${fmtDT(Sync.conflict.date)}) als auf diesem Tablet${ss.dirty ? ', und hier gibt es noch nicht gesicherte Änderungen' : ''}.
@@ -1643,7 +1664,7 @@ function rentalsCsv(list, vmap) {
     ['Auftrags-Nr.', (r) => r.auftrag_nr], ['Zweck', (r) => r.zweck], ['Kundenfahrzeug', (r) => r.kunde_fahrzeug],
     ['Ausgabe', (r) => fmtDT(r.start_at)], ['Vereinbart bis', (r) => fmtDT(r.geplant_bis)], ['Rückgabe', (r) => fmtDT(r.in_at)],
     ['Km Ausgabe', (r) => r.out_km], ['Km Rückgabe', (r) => r.in_km], ['Gefahren km', (r) => (r.in_km != null && r.out_km != null ? r.in_km - r.out_km : '')],
-    ['Tank Ausgabe (/8)', (r) => r.out_tank], ['Tank Rückgabe (/8)', (r) => r.in_tank], ['Tage', (r) => r.in_tage], ['Kostenlos', (r) => (r.kostenlos ? 'ja' : '')],
+    ['Tank Ausgabe (/8)', (r) => r.out_tank], ['Tank Rückgabe (/8)', (r) => r.in_tank], ['Tage', (r) => r.in_tage], ['Kostenlos', (r) => (r.kostenlos ? 'ja' : '')], ['Verspätung', (r) => (verspaetung(r) ? dauerText(verspaetung(r)) : '')],
     ['Neue Schäden', (r) => (r.in_neue_schaeden ? 'ja' : '')], ['Mitarbeiter Ausgabe', (r) => r.out_mitarbeiter], ['Mitarbeiter Rückgabe', (r) => r.in_mitarbeiter]];
   const cell = (v) => { const t = String(v ?? ''); return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   const rows = [cols.map((c) => c[0]), ...list.map((r) => cols.map((c) => c[1](r)))];
@@ -1824,7 +1845,8 @@ async function viewReport(q = {}) {
   const kunden = {};
   for (const x of mieten) {
     const k = kundeLabel(x.r).trim().toLowerCase(); // nach Namen, auch wenn nur ein Teil mit dem Kundenstamm verknüpft ist
-    const e = kunden[k] || (kunden[k] = { label: kundeLabel(x.r), cid: null, n: 0, tage: 0, frei: 0, kz: new Set() });
+    const e = kunden[k] || (kunden[k] = { label: kundeLabel(x.r), cid: null, n: 0, tage: 0, frei: 0, spaet: 0, kz: new Set() });
+    if (verspaetung(x.r) > 0) e.spaet++;
     e.cid = e.cid || x.r.customer_id || null;
     e.n++; e.tage += x.tage; if (x.r.kostenlos) e.frei++; e.kz.add(plate(x.r));
   }
@@ -1848,11 +1870,11 @@ async function viewReport(q = {}) {
     body = `<div class="card"><div class="cal">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((w) => `<div class="wd">${w}</div>`).join('')}${cells.join('')}</div>
       <p class="mut" style="margin-top:10px"><span class="cal-e" style="display:inline-block">vermietet</span> <span class="cal-e res" style="display:inline-block">vorgemerkt</span> <span class="cal-e frei" style="display:inline-block"><span class="eur">0 €</span> kostenlos</span></p></div>`;
   } else {
-    body = `<div class="card"><h2>Kunden im ${esc(titel)}</h2>${kList.length ? `<table><tr><th>Kunde</th><th>Vermietungen</th><th>Tage</th><th>davon kostenlos</th><th>Fahrzeuge</th></tr>
-      ${kList.map((k) => `<tr><td>${k.cid ? `<a href="#/kunde/${k.cid}">${esc(k.label)}</a>` : esc(k.label)}</td><td>${k.n}</td><td>${k.tage}</td><td>${k.frei ? `<span class="badge frei">${k.frei}</span>` : '-'}</td><td>${esc([...k.kz].join(', '))}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vermietungen in diesem Monat.</p>'}</div>
+    body = `<div class="card"><h2>Kunden im ${esc(titel)}</h2>${kList.length ? `<table><tr><th>Kunde</th><th>Vermietungen</th><th>Tage</th><th>davon kostenlos</th><th>verspätet</th><th>Fahrzeuge</th></tr>
+      ${kList.map((k) => `<tr><td>${k.cid ? `<a href="#/kunde/${k.cid}">${esc(k.label)}</a>` : esc(k.label)}</td><td>${k.n}</td><td>${k.tage}</td><td>${k.frei ? `<span class="badge frei">${k.frei}</span>` : '-'}</td><td>${k.spaet ? `<span class="badge spaet">${k.spaet}</span>` : '-'}</td><td>${esc([...k.kz].join(', '))}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vermietungen in diesem Monat.</p>'}</div>
       ${mieten.length ? `<div class="card"><h2>Alle Vermietungen</h2><table><tr><th>Nr.</th><th>Fahrzeug</th><th>Kunde / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Tage im Monat</th></tr>
       ${mieten.map(({ r, tage }) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(plate(r))}</b>${r.auftrag_nr ? `<br><span class="mut">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</td><td>${esc(kundeLabel(r))}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
-        <td>${fmtDT(r.start_at)}</td><td>${r.status === 'abgeschlossen' ? fmtDT(r.in_at) : '<span class="badge vermietet">offen</span>'}</td><td>${tage}</td></tr>`).join('')}</table></div>` : ''}`;
+        <td>${fmtDT(r.start_at)}</td><td>${r.status === 'abgeschlossen' ? fmtDT(r.in_at) : '<span class="badge vermietet">offen</span>'}${verspaetung(r) ? `<br><span class="badge spaet">${dauerText(verspaetung(r))} zu spät</span>` : ''}</td><td>${tage}</td></tr>`).join('')}</table></div>` : ''}`;
   }
   const auslast = vs.filter((v) => v.aktiv !== false).map((v) => {
     let n = 0; for (let d = 1; d <= nDays; d++) if (mieten.some((x) => x.r.vehicle_id === v.id && covers(x, d))) n++;
@@ -1868,7 +1890,7 @@ async function viewReport(q = {}) {
       <a class="btn small ${ansicht === 'liste' ? '' : 'sec'}" href="${link(m, 'liste')}">Text</a>
       <button class="btn sec small" id="csv">CSV</button><button class="btn sec small" id="druck">Drucken</button>
     </div>
-    <div class="stats"><div>Vermietungen<b>${mieten.length}</b></div><div>davon kostenlos<b>${frei.length}</b></div>
+    <div class="stats"><div>Vermietungen<b>${mieten.length}</b></div><div>davon kostenlos<b>${frei.length}</b></div><div>verspätet<b>${mieten.filter((x) => verspaetung(x.r) > 0).length}</b></div>
       <div>Kunden<b>${kList.length}</b></div><div>Miettage<b>${mieten.reduce((t, x) => t + x.tage, 0)}</b></div><div>Vormerkungen<b>${vorm.length}</b></div></div>
     ${body}
     <p class="mut">Belegung: ${auslast.join(' · ') || '-'}</p>`;

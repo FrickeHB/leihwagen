@@ -14,3 +14,4 @@
 - Auswertung (`#/auswertung?m=JJJJ-MM&ansicht=kalender|liste`, `viewReport`): zählt Ausgaben, die den Monat berühren, Tage = Kalendertage im Monat, Kunden nach Namen zusammengefasst.
 - Nachträglich kostenlos: Schalter im Vorgang. Am Tablet direkt (`setKostenlos` friert den Vertragstext in `kostenlos_vertrag` ein), am PC über `vormerkungen.json` mit `op: 'kostenlos'`.
 - Fehlende Auftragsnummer: roter Knopf auf der Kachel, nachtragen im Vorgang (Tablet direkt, PC über `vormerkungen.json` mit `op: 'auftrag'`).
+- Überfällig: `verspaetung(r)` (ms nach geplant_bis; offen = jetzt, abgeschlossen = in_at) und `dauerText(ms)`. Roter Kasten `.overdue-box` oben in der Übersicht (Tablet und PC). Auswertung: Spalte und Kachel "verspätet", Badge "X zu spät", CSV-Spalte Verspätung.
