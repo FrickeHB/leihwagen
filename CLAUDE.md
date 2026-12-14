@@ -13,3 +13,4 @@
 - Kostenlose Vermietung: Feld `kostenlos` am Vorgang (Schalter oben in Check-Out/Vormerken und Check-In). Der Vertrag nennt dann statt der Tagesgebühr "kostenlos" (`gebuehrText`).
 - Auswertung (`#/auswertung?m=JJJJ-MM&ansicht=kalender|liste`, `viewReport`): zählt Ausgaben, die den Monat berühren, Tage = Kalendertage im Monat, Kunden nach Namen zusammengefasst.
 - Nachträglich kostenlos: Schalter im Vorgang. Am Tablet direkt (`setKostenlos` friert den Vertragstext in `kostenlos_vertrag` ein), am PC über `vormerkungen.json` mit `op: 'kostenlos'`.
+- Fehlende Auftragsnummer: roter Knopf auf der Kachel, nachtragen im Vorgang (Tablet direkt, PC über `vormerkungen.json` mit `op: 'auftrag'`).

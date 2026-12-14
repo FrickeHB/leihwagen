@@ -76,6 +76,8 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .stats div { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 14px; } .stats b { display:block; font-size:26px; }
 @media print { .top, #ver, .noprint { display:none !important; } body { background:#fff; font-size:13px; } main { padding:0; max-width:none; } .card { border:0; padding:0; } .cal .day { min-height:70px; } }
 .frei-box input { width:24px; height:24px; margin:0; accent-color:var(--ok); outline:none; } .frei-box.on { border-color:var(--ok); background:#e9f6ee; color:var(--ok); }
+.auftrag-fehlt { display:flex; align-items:center; justify-content:center; gap:8px; background:var(--bad); color:#fff; font-weight:700; font-size:17px; text-decoration:none; border-radius:9px; padding:12px; min-height:48px; border:3px solid #7a0a10; }
+.auftrag-fehlt.klein { display:inline-flex; font-size:13px; padding:2px 8px; min-height:0; border-width:2px; border-radius:6px; }
 .badge.auftrag { background:#fff; color:var(--txt); border:1px solid #9aa4b2; }
 .badge.frei { background:#e9f6ee; color:var(--ok); border:1px solid #b9e0c6; }
 .check input { width:24px; height:24px; margin:0; flex:none; }
@@ -291,9 +293,9 @@ const Sync = {
     try {
       for (const e of list) {
         // nachträglich kostenlos / nicht kostenlos (vom Büro-PC), für jeden Vorgang
-        if (e.op === 'kostenlos') {
+        if (e.op === 'kostenlos' || e.op === 'auftrag') {
           const cur = rs.find((r) => r.id === e.rental_id);
-          if (cur) { setKostenlos(cur, e.wert); await DB.put('rentals', cur); n++; }
+          if (cur) { if (e.op === 'kostenlos') setKostenlos(cur, e.wert); else cur.auftrag_nr = e.wert; await DB.put('rentals', cur); n++; }
           continue;
         }
         // Änderung oder Löschung einer Vormerkung, die schon auf dem Tablet liegt (rental_id = Tablet-ID)
@@ -566,9 +568,12 @@ const Buero = {
         const all = ev.target.result;
         all.filter((r) => r.buero_pending).forEach((r) => os.delete(r.id));
         list.forEach((e) => {
-          if (e.op === 'kostenlos') {
+          if (e.op === 'kostenlos' || e.op === 'auftrag') {
             const cur = all.find((r) => r.id === e.rental_id);
-            if (cur) os.put({ ...cur, kostenlos: e.wert, kostenlos_pending: true });
+            if (!cur) return;
+            if (e.op === 'kostenlos') Object.assign(cur, { kostenlos: e.wert, kostenlos_pending: true });
+            else Object.assign(cur, { auftrag_nr: e.wert, auftrag_pending: true });
+            os.put(cur);
             return;
           }
           if (e.rental_id != null) {
@@ -615,6 +620,7 @@ const Buero = {
       if (entry) { if (idx >= 0) list[idx] = entry; else list.push(entry); } else list.splice(idx, 1);
       return list;
     }, entry?.op === 'kostenlos' ? `Büro: Vorgang ${entry.rental_id} ${entry.wert ? 'kostenlos' : 'nicht kostenlos'}`
+      : entry?.op === 'auftrag' ? `Büro: Vorgang ${entry.rental_id} Auftrag ${entry.wert || 'entfernt'}`
       : `Büro: Vormerkung ${id} ${entry && entry.op !== 'del' ? 'gespeichert' : 'gelöscht'}`);
     await Buero.applyPending(list);
     await Buero.setInfo({ pendingSha: sha });
@@ -1260,9 +1266,9 @@ async function viewOverview() {
           <span class="badge ${overdue ? 'overdue' : vorg ? 'res' : v.status}">${overdue ? 'überfällig' : vorg ? 'vorgemerkt' : STATUS[v.status] || v.status}</span></div>
         <div class="mut">${fmtKm(v.km_stand)}</div>
         ${r ? `<div class="mut">Mieter: <b style="color:#1b2430">${esc(r.kunde_firma || r.kunde_name)}</b>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}${r.fahrer_name ? `<br>Fahrer: ${esc(r.fahrer_name)}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}` : ''}
-          ${r.auftrag_nr ? `<br>Auftrag: <b style="color:#1b2430">${esc(r.auftrag_nr)}</b>` : ''}<br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
+          ${r.auftrag_nr ? `<br>Auftrag: <b style="color:#1b2430">${esc(r.auftrag_nr)}</b>` : ''}<br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>${r.auftrag_nr ? '' : `<a class="auftrag-fehlt" href="#/vorgang/${r.id}?auftrag=1">⚠ Auftragsnummer fehlt</a>`}` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
         ${v.res.map((x) => { const due = new Date(x.start_at) < endOfDay; return `<div class="resv ${due ? 'due' : ''}"><span class="badge res">vorgemerkt</span> <a href="#/vorgang/${x.id}"><b>${esc(kundeLabel(x))}</b></a>${x.fahrer_name ? ', ' + esc(x.fahrer_name) : ''}
-          ${x.buero_pending ? ' <span class="mut">(noch nicht am Tablet)</span>' : ''}
+          ${x.buero_pending ? ' <span class="mut">(noch nicht am Tablet)</span>' : ''}${x.auftrag_nr ? '' : ` <a class="auftrag-fehlt klein" href="#/vorgang/${x.id}">Auftrag fehlt</a>`}
           <br>${fmtDT(x.start_at)} bis ${x.geplant_bis ? fmtDT(x.geplant_bis) : 'offen'}${due && !r ? ` <a class="btn ok small no-buero" href="#/checkout/${v.id}?res=${x.id}">Ausgeben</a>` : ''}</div>`; }).join('')}
         <div class="actions">
           ${r ? `<a class="btn ok no-buero" href="#/checkin/${r.id}">Check-In (Rücknahme)</a><a class="btn sec" href="#/vorgang/${r.id}">Details</a>`
@@ -1644,7 +1650,7 @@ function rentalsCsv(list, vmap) {
   return new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
 }
 
-async function viewRental(id) {
+async function viewRental(id, q = {}) {
   const r = await DB.get('rentals', id);
   if (!r) throw new Error('Vorgang nicht gefunden');
   const [v, photos, st] = await Promise.all([DB.get('vehicles', r.vehicle_id), DB.photosOf(id), getSettings()]);
@@ -1661,6 +1667,10 @@ async function viewRental(id) {
   const stat = (label, val) => `<div class="status-line ${val ? 'ok' : ''}">${label}: ${val ? 'erledigt am ' + fmtDT(val) : '<b>noch offen</b>'}</div>`;
   app.innerHTML = `<h1>Vorgang ${r.id} <span class="plate">${esc(v.kennzeichen)}</span>
       <span class="badge ${!done ? (overdue ? 'overdue' : 'vermietet') : ''}">${!done ? (overdue ? 'überfällig' : 'vermietet') : 'abgeschlossen'}</span>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}${r.auftrag_nr ? ` <span class="badge auftrag">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</h1>
+    <div class="card" id="aufCard"><div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+      <label style="flex:1;min-width:220px;margin:0">Werkstattauftrag (Auftrags-Nr.)<input id="aufIn" value="${esc(r.auftrag_nr || '')}" inputmode="numeric" ${r.auftrag_nr ? '' : 'style="border:3px solid var(--bad)"'}></label>
+      <button class="btn small" id="aufSave" style="min-height:46px">Speichern</button></div>
+      ${r.auftrag_pending ? '<p class="mut" style="margin:8px 0 0"><b>Änderung vom Büro, noch nicht am Tablet.</b></p>' : ''}</div>
     <div class="card" id="freiCard">${freiBox(r.kostenlos)}<p class="mut" style="margin:-6px 0 0">Kann jederzeit nachgetragen werden. Zählt für die Auswertung, der unterschriebene Vertrag bleibt wie er ist.${r.kostenlos_pending ? ' <b>Änderung vom Büro, noch nicht am Tablet.</b>' : ''}</p></div>
     <div class="card"><h2>${done ? 'Rücknahme-Vertrag' : 'Ausgabe-Vertrag'}${Buero.on ? '' : ' senden'}</h2>
       <div class="send">
@@ -1702,6 +1712,21 @@ async function viewRental(id) {
     <div class="actions no-buero"><button class="btn bad small" id="delR">Vorgang löschen</button></div>`;
   $$('[data-share]').forEach((b) => b.onclick = () => shareContract(r, b.dataset.share));
   $$('[data-mark]').forEach((b) => b.onclick = async () => { r[P + b.dataset.mark] = new Date().toISOString(); await DB.put('rentals', r); route(); });
+  if (q.auftrag && !r.auftrag_nr) $('#aufIn').focus();
+  $('#aufIn').onkeydown = (ev) => { if (ev.key === 'Enter') $('#aufSave').click(); };
+  $('#aufSave').onclick = async () => {
+    const wert = $('#aufIn').value.trim();
+    if (wert === (r.auftrag_nr || '')) return toast('Keine Änderung');
+    if (Buero.on) {
+      busy(true, 'Wird an GitHub gesendet...');
+      try {
+        await Buero.write('a' + r.id, { id: 'a' + r.id, rental_id: r.id, op: 'auftrag', wert, geaendert: new Date().toISOString() }, false, true);
+        busy(false); toast('Auftragsnummer gespeichert. Das Tablet übernimmt sie bei der nächsten Verbindung.');
+      } catch (err) { busy(false); toast(err.message, true); }
+      route(); return;
+    }
+    r.auftrag_nr = wert; await DB.put('rentals', r); toast('Auftragsnummer gespeichert'); route();
+  };
   $('#kostenlos').addEventListener('change', async () => {
     const wert = $('#kostenlos').checked;
     if (Buero.on) {
