@@ -274,6 +274,20 @@ const Sync = {
     DB.silent = true;
     try {
       for (const e of list) {
+        // Änderung oder Löschung einer Vormerkung, die schon auf dem Tablet liegt (rental_id = Tablet-ID)
+        if (e.rental_id != null) {
+          const cur = rs.find((r) => r.id === e.rental_id);
+          if (!cur || cur.status !== 'reserviert') continue; // inzwischen ausgegeben oder gelöscht
+          if (e.op === 'del') {
+            const ph = await DB.photosOf(cur.id);
+            await DB.tx(['rentals', 'photos'], 'readwrite', (t) => { t.objectStore('rentals').delete(cur.id); ph.forEach((p) => t.objectStore('photos').delete(p.id)); });
+          } else {
+            const { id: _i, rental_id: _r, op: _o, geaendert, ...data } = e;
+            await DB.put('rentals', { ...cur, ...data, id: cur.id, status: 'reserviert', buero_geaendert: geaendert });
+          }
+          n++;
+          continue;
+        }
         const { id, ...data } = e;
         const ex = rs.find((r) => r.buero_id === id);
         if (ex) {
@@ -527,8 +541,20 @@ const Buero = {
     await DB.tx(['rentals'], 'readwrite', (t) => {
       const os = t.objectStore('rentals');
       os.getAll().onsuccess = (ev) => {
-        ev.target.result.filter((r) => r.buero_pending).forEach((r) => os.delete(r.id));
-        list.forEach((e) => os.put({ ...e, status: 'reserviert', buero_pending: true }));
+        const all = ev.target.result;
+        all.filter((r) => r.buero_pending).forEach((r) => os.delete(r.id));
+        list.forEach((e) => {
+          if (e.rental_id != null) {
+            // Änderung an einer Tablet-Vormerkung: nur zeigen, solange sie dort noch vorgemerkt ist
+            const cur = all.find((r) => r.id === e.rental_id);
+            if (!cur || (!cur.buero_pending && cur.status !== 'reserviert')) return;
+            if (e.op === 'del') { os.delete(e.rental_id); return; }
+            const { op, ...rest } = e;
+            os.put({ ...rest, id: e.rental_id, status: 'reserviert', buero_pending: true });
+            return;
+          }
+          os.put({ ...e, status: 'reserviert', buero_pending: true });
+        });
       };
     });
   },
@@ -550,17 +576,18 @@ const Buero = {
     }
     throw new Error('GitHub war gerade beschäftigt. Bitte nochmal versuchen.');
   },
-  // Vormerkung speichern (entry) oder löschen (entry = null). neu = darf noch nicht in der Datei stehen
-  async write(id, entry, neu) {
+  // Vormerkung speichern (entry) oder löschen (entry = null). neu = darf noch nicht in der Datei stehen.
+  // tablet = Vormerkung liegt schon auf dem Tablet: entry trägt rental_id und op ('put' oder 'del').
+  async write(id, entry, neu, tablet) {
     const { list, sha } = await Buero.updateFile('vormerkungen.json', (list) => {
       const idx = list.findIndex((x) => x.id === id);
-      if (idx < 0 && !neu) {
+      if (idx < 0 && !neu && !tablet) {
         Buero.refresh();
-        throw new Error('Das Tablet hat diese Vormerkung schon übernommen. Ändern oder löschen geht jetzt nur noch am Tablet.');
+        throw new Error('Das Tablet hat diese Vormerkung gerade übernommen. Die Ansicht wird neu geladen, bitte danach nochmal ändern.');
       }
       if (entry) { if (idx >= 0) list[idx] = entry; else list.push(entry); } else list.splice(idx, 1);
       return list;
-    }, `Büro: Vormerkung ${id} ${entry ? 'gespeichert' : 'gelöscht'}`);
+    }, `Büro: Vormerkung ${id} ${entry && entry.op !== 'del' ? 'gespeichert' : 'gelöscht'}`);
     await Buero.applyPending(list);
     await Buero.setInfo({ pendingSha: sha });
   },
@@ -1189,9 +1216,10 @@ async function viewOverview() {
     <div class="grid">${vs.filter((v) => v.aktiv !== false || v.rental).map((v) => {
       const r = v.rental;
       const overdue = r && r.geplant_bis && new Date(r.geplant_bis) < now;
-      return `<div class="card veh ${v.status === 'verfuegbar' && v.res.length ? 'vorgemerkt' : v.status} ${overdue ? 'overdue' : ''}">
+      const vorg = v.status === 'verfuegbar' && v.res.length > 0;
+      return `<div class="card veh ${vorg ? 'vorgemerkt' : v.status} ${overdue ? 'overdue' : ''}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="plate">${esc(v.kennzeichen)}</span>
-          <span class="badge ${overdue ? 'overdue' : v.status}">${overdue ? 'überfällig' : STATUS[v.status] || v.status}</span></div>
+          <span class="badge ${overdue ? 'overdue' : vorg ? 'res' : v.status}">${overdue ? 'überfällig' : vorg ? 'vorgemerkt' : STATUS[v.status] || v.status}</span></div>
         <div class="mut">${fmtKm(v.km_stand)}</div>
         ${r ? `<div class="mut">Mieter: <b style="color:#1b2430">${esc(r.kunde_firma || r.kunde_name)}</b>${r.fahrer_name ? `<br>Fahrer: ${esc(r.fahrer_name)}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}` : ''}
           <br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
@@ -1216,7 +1244,7 @@ async function viewOverview() {
 async function viewCheckout(vehicleId, q = {}) {
   const [vs, st, customers, rentals] = await Promise.all([vehiclesWithRental(), getSettings(), DB.all('customers'), DB.all('rentals')]);
   const res = q.res ? await DB.get('rentals', Number(q.res)) : null;
-  if (q.res && (!res || res.status !== 'reserviert' || (Buero.on && !res.buero_pending))) { location.hash = `#/vorgang/${q.res}`; return; }
+  if (q.res && (!res || res.status !== 'reserviert')) { location.hash = `#/vorgang/${q.res}`; return; }
   let v = vs.find((x) => x.id === vehicleId);
   if (!v) throw new Error('Fahrzeug nicht gefunden');
   const s = { mode: q.mode === 'vormerken' || v.rental || Buero.on ? 'vormerken' : 'ausgabe', out_tank: null, out_sauber_innen: 'sauber', out_sauber_aussen: 'sauber' };
@@ -1390,7 +1418,9 @@ async function viewCheckout(vehicleId, q = {}) {
         try {
           const { buero_pending, status, ...rest } = base;
           const e = { ...rest, id: res?.id || Date.now(), customer_id: customerId || null, geaendert: new Date().toISOString() };
-          await Buero.write(e.id, e, !res);
+          const tablet = !!res && (!res.buero_pending || res.rental_id != null);
+          if (tablet) { e.rental_id = res.id; e.op = 'put'; }
+          await Buero.write(e.id, e, !res, tablet);
           busy(false); toast('Vormerkung gespeichert. Das Tablet übernimmt sie bei der nächsten Verbindung.');
           location.hash = `#/vorgang/${e.id}`;
         } catch (err) { busy(false); toast(err.message, true); }
@@ -1669,17 +1699,19 @@ async function viewReservation(r, v, photos) {
     </div>
     ${photos.length ? `<div class="photos">${photos.map((p) => `<div class="ph"><img src="${p.data}" loading="lazy"><div class="cap">${esc(ART[p.art] || p.art)}</div></div>`).join('')}</div>` : ''}
     ${busyV ? `<div class="warnbox" style="margin-top:12px">Das Fahrzeug ist noch vermietet (<a href="#/vorgang/${busyV.id}">Vorgang ${busyV.id}</a>). Ausgabe erst nach dem Check-In oder mit anderem Fahrzeug über „Bearbeiten“.</div>` : ''}
-    ${Buero.on && r.buero_pending ? '<div class="status-line" style="margin-top:12px">Noch nicht am Tablet. Das Tablet übernimmt sie bei der nächsten Verbindung.</div>' : ''}
-    ${Buero.on && !r.buero_pending ? '<p class="mut" style="margin-top:12px">Liegt schon auf dem Tablet. Ändern, löschen und ausgeben nur am Tablet.</p>'
-    : `<div class="actions">${busyV ? '' : `<a class="btn ok no-buero" href="#/checkout/${r.vehicle_id}?res=${r.id}">Jetzt ausgeben (Check-Out)</a>`}
+    ${Buero.on && r.buero_pending ? `<div class="status-line" style="margin-top:12px">${r.rental_id != null ? 'Änderung' : 'Vormerkung'} noch nicht am Tablet. Das Tablet übernimmt sie bei der nächsten Verbindung.</div>` : ''}
+    <div class="actions">${busyV ? '' : `<a class="btn ok no-buero" href="#/checkout/${r.vehicle_id}?res=${r.id}">Jetzt ausgeben (Check-Out)</a>`}
       <a class="btn sec" href="#/checkout/${r.vehicle_id}?res=${r.id}&mode=vormerken">Bearbeiten</a>
-      <button class="btn bad small" id="delR">Vormerkung löschen</button></div>`}</div>`;
-  if (!$('#delR')) return;
+      <button class="btn bad small" id="delR">Vormerkung löschen</button></div></div>`;
   $('#delR').onclick = async () => {
     if (!confirm(`Vormerkung ${r.id} löschen?`)) return;
     if (Buero.on) {
       busy(true, 'Wird an GitHub gesendet...');
-      try { await Buero.write(r.id, null); busy(false); toast('Vormerkung gelöscht'); location.hash = '#/'; } catch (err) { busy(false); toast(err.message, true); }
+      const tablet = !r.buero_pending || r.rental_id != null;
+      try {
+        await Buero.write(r.id, tablet ? { id: r.id, rental_id: r.id, op: 'del', geaendert: new Date().toISOString() } : null, false, tablet);
+        busy(false); toast(tablet ? 'Vormerkung gelöscht. Das Tablet übernimmt das bei der nächsten Verbindung.' : 'Vormerkung gelöscht'); location.hash = '#/';
+      } catch (err) { busy(false); toast(err.message, true); }
       return;
     }
     await DB.tx(['rentals', 'photos'], 'readwrite', (t) => { t.objectStore('rentals').delete(r.id); photos.forEach((p) => t.objectStore('photos').delete(p.id)); });
