@@ -1310,7 +1310,12 @@ async function viewOverview() {
     : Sync.conflict ? `<div class="warnbox"><b>In GitHub liegt ein anderer Datenstand</b> (vom ${fmtDT(Sync.conflict.date)}) als auf diesem Tablet${ss.dirty ? ', und hier gibt es noch nicht gesicherte Änderungen' : ''}.
       <div class="actions"><button class="btn small" id="syDown">GitHub-Stand übernehmen</button><button class="btn sec small" id="syUp">Tablet-Stand hochladen (überschreibt GitHub)</button></div></div>`
       : gh && ss.error && ss.dirty ? `<div class="warnbox"><b>Automatische Sicherung fehlgeschlagen:</b> ${esc(ss.error)}<div class="actions"><button class="btn small" id="syRetry">Jetzt sichern</button></div></div>` : ''}
-    ${unsent.length ? `<div class="warnbox"><b>${unsent.length} Vertrag/Verträge</b> noch nicht per Mail oder in die Cloud geschickt: ${unsent.map((r) => `<a href="#/vorgang/${r.id}">Vorgang ${r.id}</a>`).join(', ')}</div>` : ''}
+    ${unsent.length ? `<div class="warnbox"><b>Noch nicht verschickt:</b>${unsent.map((r) => {
+      const fehlt = (p) => [!r[p + 'mail'] && 'per E-Mail', !r[p + 'cloud'] && (r[p + 'pdf'] ? 'in der Cloud (wird gerade hochgeladen)' : 'in der Cloud')].filter(Boolean).join(' und ');
+      const teile = [(!r.out_mail || !r.out_cloud) && `Ausgabe-Vertrag noch nicht ${fehlt('out_')}`, r.status === 'abgeschlossen' && (!r.in_mail || !r.in_cloud) && `Rücknahme-Vertrag noch nicht ${fehlt('in_')}`].filter(Boolean);
+      const kz = vs.find((v) => v.id === r.vehicle_id)?.kennzeichen || '';
+      return `<div style="margin-top:4px"><a href="#/vorgang/${r.id}">Vorgang ${r.id}</a> (${esc(kz)}, ${esc(kundeLabel(r))}): ${teile.join('; ')}</div>`;
+    }).join('')}</div>` : ''}
     ${rs.length && !gh && !Buero.on && backupAge > 7 ? `<div class="warnbox">Letzte Datensicherung: ${lastBackup ? fmtDT(lastBackup) : 'noch nie'}. <a href="#/einstellungen">Jetzt sichern</a></div>` : ''}
     ${!vs.length ? `<div class="card">Noch keine Fahrzeuge angelegt. <a href="#/einstellungen">Jetzt in den Einstellungen anlegen</a>.</div>` : ''}
     <div class="grid">${vs.filter((v) => v.aktiv !== false || v.rental).map((v) => {
