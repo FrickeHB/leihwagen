@@ -1675,7 +1675,7 @@ async function viewRentals() {
       ${list.map((r) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(vmap[r.vehicle_id]?.kennzeichen)}</b>${r.auftrag_nr ? `<br><span class="mut">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</td>
         <td>${esc(r.kunde_firma || r.kunde_name)}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
         <td>${fmtDT(r.start_at)}</td>
-        <td>${r.status === 'reserviert' ? `<span class="badge res">vorgemerkt</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : r.status === 'offen' ? `<span class="badge vermietet">offen</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : fmtDT(r.in_at)}${r.in_neue_schaeden ? '<br><span class="badge bad">neue Schäden</span>' : ''}</td>
+        <td>${r.status === 'reserviert' ? `<span class="badge res">vorgemerkt</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : r.status === 'offen' ? `<span class="badge vermietet">offen</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : fmtDT(r.in_at)}${verspaetung(r) ? `<br><span class="badge spaet">${dauerText(verspaetung(r))} ${r.status === 'offen' ? 'überfällig' : 'zu spät'}</span>` : ''}${r.in_neue_schaeden ? '<br><span class="badge bad">neue Schäden</span>' : ''}</td>
         <td>${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'}</td>
         <td class="num">${r.status === 'abgeschlossen' ? (() => { const k = kosten(r, st); return `<b>${fmtEur(k.summe)}</b>${r.kostenlos ? '<br><span class="badge frei">kostenlos</span>' : ''}${k.zusatz ? `<br><span class="mut">inkl. Zusatz ${fmtEur(k.zusatz)}</span>` : ''}`; })() : '-'}</td>
         <td>${ok(r)}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vorgänge.</p>';
@@ -1758,7 +1758,7 @@ async function viewRental(id, q = {}) {
     ${done ? stat('Ausgabe-Vertrag per E-Mail', r.out_mail) + stat('Ausgabe-Vertrag in Cloud', r.out_cloud) : ''}
     ${phHtml(photos.filter((p) => p.phase === 'checkout'))}</div>
     ${done ? `<div class="card"><h2>Rücknahme (Check-In)</h2><div class="kv">
-      <div>Rückgabe</div><div>${fmtDT(r.in_at)} durch ${esc(r.in_mitarbeiter || '-')}${r.in_schluessel ? ' <span class="badge res">Schlüssel abgegeben, ohne Unterschrift Kunde</span>' : ''}</div>
+      <div>Rückgabe</div><div>${fmtDT(r.in_at)} durch ${esc(r.in_mitarbeiter || '-')}${verspaetung(r) ? ` <span class="badge spaet">${dauerText(verspaetung(r))} zu spät (vereinbart bis ${fmtDT(r.geplant_bis)})</span>` : ''}${r.in_schluessel ? ' <span class="badge res">Schlüssel abgegeben, ohne Unterschrift Kunde</span>' : ''}</div>
       <div>Km / Tank</div><div>${fmtKm(r.in_km) || '-'} / ${r.in_tank ?? '-'}/8 (gefahren ${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'} km)</div>
       <div>Tage / nachgetankt</div><div>${r.in_tage ?? '-'} / ${r.in_liter ? String(r.in_liter).replace('.', ',') + ' l' : 'nein'}</div>
       <div>Schäden</div><div>${(r.in_schaeden || []).length ? r.in_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text) + (d.neu ? ' <span class="badge bad">neu</span>' : '')).join('<br>') : 'keine'}</div>
