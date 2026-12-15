@@ -305,9 +305,9 @@ const Sync = {
     try {
       for (const e of list) {
         // nachträglich kostenlos / nicht kostenlos (vom Büro-PC), für jeden Vorgang
-        if (e.op === 'kostenlos' || e.op === 'auftrag' || e.op === 'kosten') {
+        if (e.op === 'kostenlos' || e.op === 'auftrag' || e.op === 'kosten' || e.op === 'tank') {
           const cur = rs.find((r) => r.id === e.rental_id);
-          if (cur) { if (e.op === 'kostenlos') setKostenlos(cur, e.wert); else if (e.op === 'kosten') cur.zusatz = e.wert || undefined; else cur.auftrag_nr = e.wert; await DB.put('rentals', cur); n++; }
+          if (cur) { if (e.op === 'kostenlos') setKostenlos(cur, e.wert); else if (e.op === 'kosten') cur.zusatz = e.wert || undefined; else if (e.op === 'tank') setTankKorr(cur, e.wert, e.geaendert); else cur.auftrag_nr = e.wert; await DB.put('rentals', cur); n++; }
           continue;
         }
         // Änderung oder Löschung einer Vormerkung, die schon auf dem Tablet liegt (rental_id = Tablet-ID)
@@ -580,9 +580,10 @@ const Buero = {
         const all = ev.target.result;
         all.filter((r) => r.buero_pending).forEach((r) => os.delete(r.id));
         list.forEach((e) => {
-          if (e.op === 'kostenlos' || e.op === 'auftrag' || e.op === 'kosten') {
+          if (e.op === 'kostenlos' || e.op === 'auftrag' || e.op === 'kosten' || e.op === 'tank') {
             const cur = all.find((r) => r.id === e.rental_id);
             if (!cur) return;
+            if (e.op === 'tank') { setTankKorr(cur, e.wert, e.geaendert); cur.tank_pending = true; os.put(cur); return; }
             if (e.op === 'kostenlos') Object.assign(cur, { kostenlos: e.wert, kostenlos_pending: true });
             else if (e.op === 'kosten') Object.assign(cur, { zusatz: e.wert || undefined, zusatz_pending: true });
             else Object.assign(cur, { auftrag_nr: e.wert, auftrag_pending: true });
@@ -635,6 +636,7 @@ const Buero = {
     }, entry?.op === 'kostenlos' ? `Büro: Vorgang ${entry.rental_id} ${entry.wert ? 'kostenlos' : 'nicht kostenlos'}`
       : entry?.op === 'auftrag' ? `Büro: Vorgang ${entry.rental_id} Auftrag ${entry.wert || 'entfernt'}`
       : entry?.op === 'kosten' ? `Büro: Vorgang ${entry.rental_id} Zusatzkosten`
+      : entry?.op === 'tank' ? `Büro: Vorgang ${entry.rental_id} Tank ${entry.wert ?? 'wie im Vertrag'}`
       : `Büro: Vormerkung ${id} ${entry && entry.op !== 'del' ? 'gespeichert' : 'gelöscht'}`);
     await Buero.applyPending(list);
     await Buero.setInfo({ pendingSha: sha });
@@ -861,6 +863,11 @@ function verspaetung(r, jetzt = Date.now()) {
   return Math.max(0, kalendertage(r.geplant_bis, ende) - 1);
 }
 const dauerText = (tage) => (tage === 1 ? '1 Tag' : `${tage} Tage`);
+// Tank bei Rückgabe: nachträgliche Korrektur (in_tank_korr) geht vor, der Vertrag (PDF) behält in_tank
+const tankRueck = (r) => r.in_tank_korr ?? r.in_tank;
+function setTankKorr(r, wert, am = new Date().toISOString()) {
+  if (wert == null) { delete r.in_tank_korr; delete r.in_tank_korr_am; } else { r.in_tank_korr = wert; r.in_tank_korr_am = am; }
+}
 // Kosten (nur intern, netto): angebrochene Kalendertage x Tagessatz + Zusatzkosten nach dem Check-In
 const euro = (x) => { if (typeof x === 'number') return x; let t = String(x ?? '').trim().replace(/[€\s]/g, ''); if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); const n = parseFloat(t); return isNaN(n) ? 0 : n; };
 const fmtEur = (n) => n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
@@ -1285,12 +1292,12 @@ async function viewOverview() {
   const backupAge = lastBackup ? (now - new Date(lastBackup)) / 864e5 : Infinity;
   // Tank laut letzter Rücknahme je Fahrzeug
   const letzterTank = {};
-  rs.filter((x) => x.status === 'abgeschlossen' && x.in_tank != null).sort((a, b) => String(a.in_at || '').localeCompare(String(b.in_at || '')))
+  rs.filter((x) => x.status === 'abgeschlossen' && tankRueck(x) != null).sort((a, b) => String(a.in_at || '').localeCompare(String(b.in_at || '')))
     .forEach((x) => { letzterTank[x.vehicle_id] = x; });
   // Nach der Rücknahme vollgetankt (Knopf auf der Kachel) = tank_voll_am am Fahrzeug, neuer als die Rückgabe
   const tankHtml = (v, x) => {
-    const getankt = v.tank_voll_am && v.tank_voll_am > (x.in_at || '');
-    const n = getankt ? 8 : Math.max(0, Math.min(8, Number(x.in_tank)));
+    const getankt = v.tank_voll_am && v.tank_voll_am > (x.in_at || '') && v.tank_voll_am > (x.in_tank_korr_am || '');
+    const n = getankt ? 8 : Math.max(0, Math.min(8, Number(tankRueck(x))));
     return `<div class="tank ${n <= 2 ? 'leer' : n < 8 ? 'halb' : 'voll'}" title="${getankt ? 'vollgetankt am ' + fmtDT(v.tank_voll_am) : 'laut Rücknahme am ' + fmtDT(x.in_at)}"><span>Tank ${n}/8</span><i>${'<b></b>'.repeat(n)}${'<s></s>'.repeat(8 - n)}</i>${getankt ? '<span class="mut" style="font-weight:400">nachgetankt</span>' : ''}</div>
       ${n < 8 ? (Buero.on ? '<div class="tank-btn">⛽ Muss evtl. noch getankt werden</div>' : `<button class="tank-btn" data-voll="${v.id}">⛽ Muss evtl. noch getankt werden<small>Antippen, wenn vollgetankt</small></button>`) : ''}`;
   };
@@ -1719,7 +1726,7 @@ function rentalsCsv(list, vmap, st) {
     ['Auftrags-Nr.', (r) => r.auftrag_nr], ['Zweck', (r) => r.zweck], ['Kundenfahrzeug', (r) => r.kunde_fahrzeug],
     ['Ausgabe', (r) => fmtDT(r.start_at)], ['Vereinbart bis', (r) => fmtDT(r.geplant_bis)], ['Rückgabe', (r) => fmtDT(r.in_at)],
     ['Km Ausgabe', (r) => r.out_km], ['Km Rückgabe', (r) => r.in_km], ['Gefahren km', (r) => (r.in_km != null && r.out_km != null ? r.in_km - r.out_km : '')],
-    ['Tank Ausgabe (/8)', (r) => r.out_tank], ['Tank Rückgabe (/8)', (r) => r.in_tank], ['Tage', (r) => r.in_tage], ['Kostenlos', (r) => (r.kostenlos ? 'ja' : '')], ['Verspätung', (r) => (verspaetung(r) ? dauerText(verspaetung(r)) : '')],
+    ['Tank Ausgabe (/8)', (r) => r.out_tank], ['Tank Rückgabe (/8)', (r) => tankRueck(r)], ['Tage', (r) => r.in_tage], ['Kostenlos', (r) => (r.kostenlos ? 'ja' : '')], ['Verspätung', (r) => (verspaetung(r) ? dauerText(verspaetung(r)) : '')],
     ['Tagessatz netto', (r) => (r.status === 'reserviert' ? '' : eu(kosten(r, st).satz))], ['Miete netto', (r) => (r.status === 'reserviert' ? '' : kosten(r, st).miete.toFixed(2).replace('.', ','))],
     ...ZUSATZ.map(([key, l]) => [l, (r) => kz(r, key)]), ['Sonstiges wofür', (r) => r.zusatz?.text], ['Gesamt netto', (r) => (r.status === 'reserviert' ? '' : kosten(r, st).summe.toFixed(2).replace('.', ','))],
     ['Neue Schäden', (r) => (r.in_neue_schaeden ? 'ja' : '')], ['Mitarbeiter Ausgabe', (r) => r.out_mitarbeiter], ['Mitarbeiter Rückgabe', (r) => r.in_mitarbeiter]];
@@ -1782,9 +1789,11 @@ async function viewRental(id, q = {}) {
     ${phHtml(photos.filter((p) => p.phase === 'checkout'))}</div>
     ${done ? `<div class="card"><h2>Rücknahme (Check-In)</h2><div class="kv">
       <div>Rückgabe</div><div>${fmtDT(r.in_at)} durch ${esc(r.in_mitarbeiter || '-')}${verspaetung(r) ? ` <span class="badge spaet">${dauerText(verspaetung(r))} zu spät (vereinbart bis ${fmtDT(r.geplant_bis)})</span>` : ''}${r.in_schluessel ? ' <span class="badge res">Schlüssel abgegeben, ohne Unterschrift Kunde</span>' : ''}</div>
-      <div>Km / Tank</div><div>${fmtKm(r.in_km) || '-'} / ${r.in_tank ?? '-'}/8 (gefahren ${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'} km)</div>
+      <div>Km / Tank</div><div>${fmtKm(r.in_km) || '-'} / ${tankRueck(r) ?? '-'}/8${r.in_tank_korr != null ? ` <span class="badge res">korrigiert, im Vertrag ${r.in_tank ?? '-'}/8</span>` : ''} (gefahren ${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'} km)</div>
       <div>Tage / nachgetankt</div><div>${r.in_tage ?? '-'} / ${r.in_liter ? String(r.in_liter).replace('.', ',') + ' l' : 'nein'}</div>
       <div>Schäden</div><div>${(r.in_schaeden || []).length ? r.in_schaeden.map((d) => esc((d.position ? d.position + ': ' : '') + d.text) + (d.neu ? ' <span class="badge bad">neu</span>' : '')).join('<br>') : 'keine'}</div>
+      <div>Tank korrigieren</div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="tankKorr" style="max-width:120px;margin:0">${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option value="${n}" ${n === Number(tankRueck(r)) ? 'selected' : ''}>${n}/8</option>`).join('')}</select>
+        <button class="btn sec small" id="tankSave">Speichern</button><span class="mut">Nur intern, der unterschriebene Vertrag bleibt wie er ist.${r.tank_pending ? ' <b>Änderung vom Büro, noch nicht am Tablet.</b>' : ''}</span></div>
     </div>${phHtml(photos.filter((p) => p.phase === 'checkin'))}</div>` : ''}
     ${kostenCard(r, st)}
     ${cloudCard(r, st)}
@@ -1819,6 +1828,20 @@ async function viewRental(id, q = {}) {
     setKostenlos(r, wert); await DB.put('rentals', r);
     toast(wert ? 'Als kostenlos markiert' : 'Markierung entfernt'); route();
   });
+  if ($('#tankSave')) $('#tankSave').onclick = async () => {
+    const n = Number($('#tankKorr').value);
+    if (n === Number(tankRueck(r))) return toast('Keine Änderung');
+    const wert = n === r.in_tank ? null : n; // zurück auf den Vertragswert = Korrektur aufheben
+    if (Buero.on) {
+      busy(true, 'Wird an GitHub gesendet...');
+      try {
+        await Buero.write('t' + r.id, { id: 't' + r.id, rental_id: r.id, op: 'tank', wert, geaendert: new Date().toISOString() }, false, true);
+        busy(false); toast('Tankstand gespeichert. Das Tablet übernimmt ihn bei der nächsten Verbindung.');
+      } catch (err) { busy(false); toast(err.message, true); }
+      route(); return;
+    }
+    setTankKorr(r, wert); await DB.put('rentals', r); toast('Tankstand korrigiert'); route();
+  };
   $('#zusSave').onclick = async () => {
     const zus = {};
     for (const [k] of ZUSATZ) { const n = k === 'tankpauschale' ? ($('#z_tankpauschale').checked ? euro(st.tankpauschale) : 0) : euro($('#z_' + k).value); if (n) zus[k] = n; }
@@ -1847,7 +1870,7 @@ async function viewRental(id, q = {}) {
 function kostenCard(r, st) {
   const k = kosten(r, st), z = r.zusatz || {};
   const num = (v) => (v ? euro(v).toFixed(2).replace('.', ',') : '');
-  const tank = r.status === 'abgeschlossen' ? `Laut Rücknahme: Tank ${r.out_tank ?? '-'}/8 bei Ausgabe, ${r.in_tank ?? '-'}/8 bei Rückgabe${r.in_liter ? ', nachgetankt ' + String(r.in_liter).replace('.', ',') + ' l' : ''}.` : '';
+  const tank = r.status === 'abgeschlossen' ? `Laut Rücknahme: Tank ${r.out_tank ?? '-'}/8 bei Ausgabe, ${tankRueck(r) ?? '-'}/8 bei Rückgabe${r.in_liter ? ', nachgetankt ' + String(r.in_liter).replace('.', ',') + ' l' : ''}.` : '';
   return `<div class="card" id="kostenCard"><h2>Kosten (intern, netto)</h2><div class="kv">
       <div>Miete${k.done ? '' : ' bisher'}</div><div>${r.kostenlos ? `<span class="badge frei">kostenlos</span> 0,00 €` : `${k.tage} ${k.tage === 1 ? 'Tag' : 'Tage'} × ${fmtEur(k.satz)} = <b>${fmtEur(k.miete)}</b>`}</div>
       ${ZUSATZ.filter(([key]) => z[key]).map(([key, l]) => `<div>${esc(l)}${key === 'sonstiges' && z.text ? ' (' + esc(z.text) + ')' : ''}</div><div>${fmtEur(euro(z[key]))}</div>`).join('')}
