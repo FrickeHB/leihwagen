@@ -86,7 +86,8 @@ td.num { text-align:right; white-space:nowrap; }
 .tank i { display:inline-flex; gap:2px; } .tank i b, .tank i s { width:9px; height:14px; border-radius:2px; display:inline-block; }
 .tank i b { background:var(--ok); } .tank i s { background:#d9dee5; }
 .tank.halb i b { background:var(--warn); } .tank.leer i b { background:var(--bad); }
-.tank em { font-style:normal; font-size:12px; color:var(--bad); }
+.tank-btn { display:block; width:100%; text-align:left; margin:6px 0 4px; padding:10px 12px; border-radius:10px; border:2px solid #e0a040; background:#fff3e0; color:#8a4b00; font:inherit; font-weight:700; font-size:15px; cursor:pointer; }
+.tank-btn small { display:block; font-weight:400; font-size:12px; color:#8a4b00; }
 .overdue-box { background:var(--bad); color:#fff; border:3px solid #7a0a10; border-radius:10px; padding:12px 16px; margin-bottom:16px; font-size:17px; }
 .overdue-box a { color:#fff; display:block; padding:6px 0; border-top:1px solid rgba(255,255,255,.35); text-decoration:none; } .overdue-box a:first-of-type { border-top:0; }
 .overdue-box .bis { opacity:.85; font-size:15px; }
@@ -1286,7 +1287,13 @@ async function viewOverview() {
   const letzterTank = {};
   rs.filter((x) => x.status === 'abgeschlossen' && x.in_tank != null).sort((a, b) => String(a.in_at || '').localeCompare(String(b.in_at || '')))
     .forEach((x) => { letzterTank[x.vehicle_id] = x; });
-  const tankHtml = (x) => { const n = Math.max(0, Math.min(8, Number(x.in_tank))); return `<div class="tank ${n <= 2 ? 'leer' : n < 8 ? 'halb' : 'voll'}" title="laut Rücknahme am ${fmtDT(x.in_at)}"><span>Tank ${n}/8</span><i>${'<b></b>'.repeat(n)}${'<s></s>'.repeat(8 - n)}</i>${n < 8 ? '<em>nicht voll</em>' : ''}</div>`; };
+  // Nach der Rücknahme vollgetankt (Knopf auf der Kachel) = tank_voll_am am Fahrzeug, neuer als die Rückgabe
+  const tankHtml = (v, x) => {
+    const getankt = v.tank_voll_am && v.tank_voll_am > (x.in_at || '');
+    const n = getankt ? 8 : Math.max(0, Math.min(8, Number(x.in_tank)));
+    return `<div class="tank ${n <= 2 ? 'leer' : n < 8 ? 'halb' : 'voll'}" title="${getankt ? 'vollgetankt am ' + fmtDT(v.tank_voll_am) : 'laut Rücknahme am ' + fmtDT(x.in_at)}"><span>Tank ${n}/8</span><i>${'<b></b>'.repeat(n)}${'<s></s>'.repeat(8 - n)}</i>${getankt ? '<span class="mut" style="font-weight:400">nachgetankt</span>' : ''}</div>
+      ${n < 8 ? (Buero.on ? '<div class="tank-btn">⛽ Muss evtl. noch getankt werden</div>' : `<button class="tank-btn" data-voll="${v.id}">⛽ Muss evtl. noch getankt werden<small>Antippen, wenn vollgetankt</small></button>`) : ''}`;
+  };
   const ueber = vs.filter((v) => v.rental && verspaetung(v.rental, now) > 0).sort((a, b) => verspaetung(b.rental, now) - verspaetung(a.rental, now));
   app.innerHTML = `<h1>Leihfahrzeuge</h1>
     ${ueber.length ? `<div class="overdue-box"><b>⚠ ${ueber.length === 1 ? '1 Fahrzeug ist' : ueber.length + ' Fahrzeuge sind'} überfällig</b>
@@ -1307,7 +1314,7 @@ async function viewOverview() {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="plate">${esc(v.kennzeichen)}</span>
           <span class="badge ${overdue ? 'overdue' : vorg ? 'res' : v.status}">${overdue ? 'überfällig' : vorg ? 'vorgemerkt' : STATUS[v.status] || v.status}</span></div>
         <div class="mut">${fmtKm(v.km_stand)}</div>
-        ${!r && letzterTank[v.id] ? tankHtml(letzterTank[v.id]) : ''}
+        ${!r && letzterTank[v.id] ? tankHtml(v, letzterTank[v.id]) : ''}
         ${r ? `<div class="mut">Mieter: <b style="color:#1b2430">${esc(r.kunde_firma || r.kunde_name)}</b>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}${r.fahrer_name ? `<br>Fahrer: ${esc(r.fahrer_name)}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}` : ''}
           ${r.auftrag_nr ? `<br>Auftrag: <b style="color:#1b2430">${esc(r.auftrag_nr)}</b>` : ''}<br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>${r.auftrag_nr ? '' : `<a class="auftrag-fehlt" href="#/vorgang/${r.id}?auftrag=1">⚠ Auftragsnummer fehlt</a>`}` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
         ${v.res.map((x) => { const due = new Date(x.start_at) < endOfDay; return `<div class="resv ${due ? 'due' : ''}"><span class="badge res">vorgemerkt</span> <a href="#/vorgang/${x.id}"><b>${esc(kundeLabel(x))}</b></a>${x.fahrer_name ? ', ' + esc(x.fahrer_name) : ''}
@@ -1320,6 +1327,11 @@ async function viewOverview() {
         </div></div>`;
     }).join('')}</div>`;
   const run = async (fn, text) => { busy(true, text); try { await fn(); toast('Erledigt'); } catch (e) { toast(e.message, true); } busy(false); route(); };
+  $$('[data-voll]').forEach((bt) => bt.onclick = async () => {
+    const v = await DB.get('vehicles', Number(bt.dataset.voll));
+    if (!confirm(`${v.kennzeichen} ist vollgetankt?`)) return;
+    v.tank_voll_am = new Date().toISOString(); await DB.put('vehicles', v); toast('Als vollgetankt vermerkt'); route();
+  });
   if ($('#syDown')) $('#syDown').onclick = () => confirm('Alle Daten auf diesem Tablet durch den Stand aus GitHub ersetzen?') && run(() => Sync.down(), 'Sicherung wird geladen...');
   if ($('#syUp')) $('#syUp').onclick = () => confirm('Den Stand in GitHub durch die Daten dieses Tablets ersetzen?') && run(() => Sync.up(true), 'Wird gesichert...');
   if ($('#bRef')) $('#bRef').onclick = () => { busy(true, 'Wird geladen...'); Buero.refresh(true); };
