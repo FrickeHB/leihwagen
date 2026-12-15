@@ -82,6 +82,11 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .badge.frei { background:#e9f6ee; color:var(--ok); border:1px solid #b9e0c6; }
 .check input { width:24px; height:24px; margin:0; flex:none; }
 td.num { text-align:right; white-space:nowrap; }
+.tank { display:flex; align-items:center; gap:8px; margin:4px 0 2px; font-size:14px; font-weight:600; }
+.tank i { display:inline-flex; gap:2px; } .tank i b, .tank i s { width:9px; height:14px; border-radius:2px; display:inline-block; }
+.tank i b { background:var(--ok); } .tank i s { background:#d9dee5; }
+.tank.halb i b { background:var(--warn); } .tank.leer i b { background:var(--bad); }
+.tank em { font-style:normal; font-size:12px; color:var(--bad); }
 .overdue-box { background:var(--bad); color:#fff; border:3px solid #7a0a10; border-radius:10px; padding:12px 16px; margin-bottom:16px; font-size:17px; }
 .overdue-box a { color:#fff; display:block; padding:6px 0; border-top:1px solid rgba(255,255,255,.35); text-decoration:none; } .overdue-box a:first-of-type { border-top:0; }
 .overdue-box .bis { opacity:.85; font-size:15px; }
@@ -1277,6 +1282,11 @@ async function viewOverview() {
   const bi = Buero.on ? await Buero.info() : null;
   const lastBackup = gh && ss.at && (!st.letzte_sicherung || ss.at > st.letzte_sicherung) ? ss.at : st.letzte_sicherung;
   const backupAge = lastBackup ? (now - new Date(lastBackup)) / 864e5 : Infinity;
+  // Tank laut letzter Rücknahme je Fahrzeug
+  const letzterTank = {};
+  rs.filter((x) => x.status === 'abgeschlossen' && x.in_tank != null).sort((a, b) => String(a.in_at || '').localeCompare(String(b.in_at || '')))
+    .forEach((x) => { letzterTank[x.vehicle_id] = x; });
+  const tankHtml = (x) => { const n = Math.max(0, Math.min(8, Number(x.in_tank))); return `<div class="tank ${n <= 2 ? 'leer' : n < 8 ? 'halb' : 'voll'}" title="laut Rücknahme am ${fmtDT(x.in_at)}"><span>Tank ${n}/8</span><i>${'<b></b>'.repeat(n)}${'<s></s>'.repeat(8 - n)}</i>${n < 8 ? '<em>nicht voll</em>' : ''}</div>`; };
   const ueber = vs.filter((v) => v.rental && verspaetung(v.rental, now) > 0).sort((a, b) => verspaetung(b.rental, now) - verspaetung(a.rental, now));
   app.innerHTML = `<h1>Leihfahrzeuge</h1>
     ${ueber.length ? `<div class="overdue-box"><b>⚠ ${ueber.length === 1 ? '1 Fahrzeug ist' : ueber.length + ' Fahrzeuge sind'} überfällig</b>
@@ -1297,6 +1307,7 @@ async function viewOverview() {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="plate">${esc(v.kennzeichen)}</span>
           <span class="badge ${overdue ? 'overdue' : vorg ? 'res' : v.status}">${overdue ? 'überfällig' : vorg ? 'vorgemerkt' : STATUS[v.status] || v.status}</span></div>
         <div class="mut">${fmtKm(v.km_stand)}</div>
+        ${!r && letzterTank[v.id] ? tankHtml(letzterTank[v.id]) : ''}
         ${r ? `<div class="mut">Mieter: <b style="color:#1b2430">${esc(r.kunde_firma || r.kunde_name)}</b>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}${r.fahrer_name ? `<br>Fahrer: ${esc(r.fahrer_name)}${r.fahrer_telefon ? ', ' + esc(r.fahrer_telefon) : ''}` : ''}
           ${r.auftrag_nr ? `<br>Auftrag: <b style="color:#1b2430">${esc(r.auftrag_nr)}</b>` : ''}<br>seit ${fmtDT(r.start_at)}<br>bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'}</div>${r.auftrag_nr ? '' : `<a class="auftrag-fehlt" href="#/vorgang/${r.id}?auftrag=1">⚠ Auftragsnummer fehlt</a>`}` : v.notizen ? `<div class="mut">${esc(v.notizen)}</div>` : ''}
         ${v.res.map((x) => { const due = new Date(x.start_at) < endOfDay; return `<div class="resv ${due ? 'due' : ''}"><span class="badge res">vorgemerkt</span> <a href="#/vorgang/${x.id}"><b>${esc(kundeLabel(x))}</b></a>${x.fahrer_name ? ', ' + esc(x.fahrer_name) : ''}
