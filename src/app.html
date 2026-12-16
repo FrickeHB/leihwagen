@@ -70,7 +70,19 @@ tr.click { cursor:pointer; } tr.click:hover { background:#f6f9fc; }
 .cal .day.leer { background:transparent; border:0; } .cal .day.heute { border:2px solid var(--blue); } .cal .day.we { background:#fafbfc; }
 .cal .nr { font-size:13px; font-weight:700; color:var(--mut); }
 .cal-e { display:block; font-size:12px; line-height:1.25; padding:2px 4px; margin-top:3px; border-radius:4px; background:#fde7e8; color:var(--txt); text-decoration:none; border-left:3px solid var(--blue); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.cal-e.res { background:#e6effa; border-left-color:var(--res); } .cal-e.frei { border-left-color:var(--ok); }
+.cal-e.res { background:#e6effa; border-left-color:var(--res); } .cal-e.resx { background:#f0eafa; border-left-color:#6b3fa0; }
+.reslist table td, .reslist table th { vertical-align:middle; }
+.reslist .akt { white-space:nowrap; text-align:right; } .reslist .akt .btn { margin:2px 0 2px 4px; }
+.badge.resx { background:#f0eafa; color:#5a2f8f; } .badge.bald { background:#fde8e8; color:var(--bad); border:1px solid #f5b9bc; }
+tr.bald td { background:#fff5f5; }
+.plan { font-size:12px; } .plan .prow { display:flex; border-bottom:1px solid var(--line); } .plan .plab { width:120px; flex:none; padding:6px 6px 6px 0; font-weight:700; font-size:13px; }
+.plan .ptrack { position:relative; flex:1; min-height:32px; }
+.plan .pday { position:absolute; top:0; bottom:0; border-left:1px solid #edf0f4; } .plan .pday.we { background:#f6f7f9; } .plan .pday.heute { background:#fff3e0; }
+.plan .phead .ptrack { min-height:20px; } .plan .phead .pday { text-align:center; font-size:11px; color:var(--mut); padding-top:2px; }
+.plan .bar { position:absolute; height:22px; border-radius:6px; padding:0 6px; line-height:22px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#fff; text-decoration:none; font-weight:600; box-sizing:border-box; }
+.plan .bar.miete { background:var(--blue); } .plan .bar.ueber { background:#7a0a10; } .plan .bar.res { background:var(--res); } .plan .bar.resx { background:#6b3fa0; } .plan .bar.done { background:#9aa3ae; }
+.plan .bar.frei { box-shadow:inset 0 0 0 2px var(--ok); }
+.plan .leg span { display:inline-block; padding:2px 8px; border-radius:6px; color:#fff; margin-right:6px; font-weight:600; } .cal-e.frei { border-left-color:var(--ok); }
 .cal-e .eur { color:var(--ok); font-weight:700; }
 .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-bottom:16px; }
 .stats div { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 14px; } .stats b { display:block; font-size:26px; }
@@ -1251,6 +1263,7 @@ const routes = [
   [/^\/kunde\/(neu|\d+)$/, viewCustomer],
   [/^\/einstellungen$/, viewSettings],
   [/^\/auswertung$/, viewReport],
+  [/^\/zuordnen\/(\d+)$/, viewAssign],
 ];
 async function route() {
   const [p, qs] = ((location.hash || '#/').slice(1) || '/').split('?');
@@ -1301,6 +1314,12 @@ async function viewOverview() {
     return `<div class="tank ${n <= 2 ? 'leer' : n < 8 ? 'halb' : 'voll'}" title="${getankt ? 'vollgetankt am ' + fmtDT(v.tank_voll_am) : 'laut Rücknahme am ' + fmtDT(x.in_at)}"><span>Tank ${n}/8</span><i>${'<b></b>'.repeat(n)}${'<s></s>'.repeat(8 - n)}</i>${getankt ? '<span class="mut" style="font-weight:400">nachgetankt</span>' : ''}</div>
       ${n < 8 ? (Buero.on ? '<div class="tank-btn">⛽ Muss evtl. noch getankt werden</div>' : `<button class="tank-btn" data-voll="${v.id}">⛽ Muss evtl. noch getankt werden<small>Antippen, wenn vollgetankt</small></button>`) : ''}`;
   };
+  // Reservierungen ohne Fahrzeug: rot, wenn sie in den nächsten 3 Tagen (oder schon) beginnen
+  const resx = rs.filter((x) => x.status === 'reserviert' && x.vehicle_id == null).sort((a, b) => String(a.start_at).localeCompare(String(b.start_at)));
+  const tag0 = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x.getTime(); };
+  const inTagen = (x) => Math.round((tag0(x.start_at) - tag0(now)) / 864e5);
+  const bald = (x) => inTagen(x) <= 3;
+  const baldList = resx.filter(bald);
   const ueber = vs.filter((v) => v.rental && verspaetung(v.rental, now) > 0).sort((a, b) => verspaetung(b.rental, now) - verspaetung(a.rental, now));
   app.innerHTML = `<h1>Leihfahrzeuge</h1>
     ${ueber.length ? `<div class="overdue-box"><b>⚠ ${ueber.length === 1 ? '1 Fahrzeug ist' : ueber.length + ' Fahrzeuge sind'} überfällig</b>
@@ -1318,6 +1337,7 @@ async function viewOverview() {
     }).join('')}</div>` : ''}
     ${rs.length && !gh && !Buero.on && backupAge > 7 ? `<div class="warnbox">Letzte Datensicherung: ${lastBackup ? fmtDT(lastBackup) : 'noch nie'}. <a href="#/einstellungen">Jetzt sichern</a></div>` : ''}
     ${!vs.length ? `<div class="card">Noch keine Fahrzeuge angelegt. <a href="#/einstellungen">Jetzt in den Einstellungen anlegen</a>.</div>` : ''}
+    ${baldList.length ? `<div class="warnbox" style="background:#fde8e8;border-color:#f5b9bc"><b>${baldList.length === 1 ? '1 Reservierung braucht' : baldList.length + ' Reservierungen brauchen'} bald ein Fahrzeug:</b> ${baldList.map((x) => `<a href="#/zuordnen/${x.id}">${esc(kundeLabel(x))} (${fmtDT(x.start_at)})</a>`).join(', ')}</div>` : ''}
     <div class="grid">${vs.filter((v) => v.aktiv !== false || v.rental).map((v) => {
       const r = v.rental;
       const overdue = r && verspaetung(r, now) > 0;
@@ -1337,7 +1357,17 @@ async function viewOverview() {
             : v.status === 'verfuegbar' ? `<a class="btn no-buero" href="#/checkout/${v.id}">Check-Out (Ausgabe)</a>` : ''}
           <a class="btn sec" href="#/checkout/${v.id}?mode=vormerken">Vormerken</a>
         </div></div>`;
-    }).join('')}</div>`;
+    }).join('')}</div>
+    <div class="card reslist" id="resList"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <h2 style="margin:0">Reservierungen (noch ohne Fahrzeug)</h2>
+      <div><a class="btn sec small" href="#/auswertung?ansicht=plan">Belegungsplan</a> <a class="btn small" href="#/checkout/0?mode=vormerken" id="neuRes">+ Reservierung</a></div></div>
+      ${resx.length ? `<table><tr><th>Firma / Fahrer</th><th>Kundenfahrzeug</th><th>Von</th><th>Bis</th><th>Status</th><th></th></tr>
+      ${resx.map((x) => { const t = inTagen(x); const b = bald(x); return `<tr class="${b ? 'bald' : ''}" data-res="${x.id}"><td><a href="#/vorgang/${x.id}"><b>${esc(kundeLabel(x))}</b></a>${x.fahrer_name ? `<br><span class="mut">${esc(x.fahrer_name)}</span>` : ''}${x.buero_pending ? '<br><span class="mut">(noch nicht am Tablet)</span>' : ''}</td>
+        <td>${esc(x.kunde_fahrzeug || '-')}</td><td>${fmtDT(x.start_at)}</td><td>${fmtDT(x.geplant_bis) || 'offen'}</td>
+        <td>${b ? `<span class="badge bald">${t < 0 ? 'Fahrzeug fehlt!' : t === 0 ? 'heute' : t === 1 ? 'morgen' : 'in ' + t + ' Tagen'}</span>` : '<span class="badge resx">geplant</span>'}${x.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}</td>
+        <td class="akt"><a class="btn small ${b ? 'ok' : ''}" href="#/zuordnen/${x.id}">Zuordnen</a><a class="btn sec small" href="#/checkout/0?res=${x.id}&mode=vormerken">Bearbeiten</a><button class="btn sec small" data-delres="${x.id}" title="Löschen">✕</button></td></tr>`; }).join('')}</table>
+      <p class="mut" style="margin:8px 0 0">${resx.length} ${resx.length === 1 ? 'Reservierung' : 'Reservierungen'} ohne Fahrzeug</p>` : '<p class="mut" style="margin:0">Keine offenen Reservierungen. Mit „+ Reservierung“ anlegen, das Fahrzeug wird später zugeordnet.</p>'}</div>`;
+  $$('[data-delres]').forEach((b) => b.onclick = () => loescheVormerkung(resx.find((x) => x.id === Number(b.dataset.delres))));
   const run = async (fn, text) => { busy(true, text); try { await fn(); toast('Erledigt'); } catch (e) { toast(e.message, true); } busy(false); route(); };
   $$('[data-voll]').forEach((bt) => bt.onclick = async () => {
     const v = await DB.get('vehicles', Number(bt.dataset.voll));
@@ -1356,9 +1386,9 @@ async function viewCheckout(vehicleId, q = {}) {
   const [vs, st, customers, rentals] = await Promise.all([vehiclesWithRental(), getSettings(), DB.all('customers'), DB.all('rentals')]);
   const res = q.res ? await DB.get('rentals', Number(q.res)) : null;
   if (q.res && (!res || res.status !== 'reserviert')) { location.hash = `#/vorgang/${q.res}`; return; }
-  let v = vs.find((x) => x.id === vehicleId);
-  if (!v) throw new Error('Fahrzeug nicht gefunden');
-  const s = { mode: q.mode === 'vormerken' || v.rental || Buero.on ? 'vormerken' : 'ausgabe', out_tank: null, out_sauber_innen: 'sauber', out_sauber_aussen: 'sauber' };
+  let v = vs.find((x) => x.id === (vehicleId || res?.vehicle_id)) || null;
+  if (!v && vehicleId) throw new Error('Fahrzeug nicht gefunden');
+  const s = { mode: q.mode === 'vormerken' || !v || v.rental || Buero.on ? 'vormerken' : 'ausgabe', out_tank: null, out_sauber_innen: 'sauber', out_sauber_aussen: 'sauber' };
   let customerId = res?.customer_id || (q.kunde ? Number(q.kunde) : null);
   const existing = res ? await DB.photosOf(res.id) : [];
   const fuehrerschein = existing.filter((p) => p.art === 'fuehrerschein'), ausweis = existing.filter((p) => p.art === 'ausweis');
@@ -1366,8 +1396,8 @@ async function viewCheckout(vehicleId, q = {}) {
   const fahrzeug = [], schaeden = [];
   const bis = new Date(); bis.setDate(bis.getDate() + 1); bis.setHours(17, 0, 0, 0);
   const inp = (n, l, t = 'text', extra = '') => `<label>${l}<input name="${n}" type="${t}" ${extra}></label>`;
-  const vehOpts = vs.filter((x) => x.aktiv !== false || x.id === vehicleId)
-    .map((x) => `<option value="${x.id}" ${x.id === vehicleId ? 'selected' : ''}>${esc(x.kennzeichen)} ${esc([x.marke, x.modell].filter(Boolean).join(' '))}${x.rental ? ' (vermietet)' : x.status === 'werkstatt' ? ' (Werkstatt)' : ''}</option>`).join('');
+  const vehOpts = `<option value="" ${!v ? 'selected' : ''}>Noch kein Fahrzeug (Reservierung, später zuordnen)</option>` + vs.filter((x) => x.aktiv !== false || x.id === v?.id)
+    .map((x) => `<option value="${x.id}" ${x.id === v?.id ? 'selected' : ''}>${esc(x.kennzeichen)} ${esc([x.marke, x.modell].filter(Boolean).join(' '))}${x.rental ? ' (vermietet)' : x.status === 'werkstatt' ? ' (Werkstatt)' : ''}</option>`).join('');
 
   app.innerHTML = `<h1 id="title"></h1>
   <form id="f" autocomplete="off" novalidate>
@@ -1427,7 +1457,7 @@ async function viewCheckout(vehicleId, q = {}) {
   f.start_at.value = toLocalInput(res?.start_at && (s.mode === 'vormerken' || new Date(res.start_at) > new Date()) ? res.start_at : new Date());
   if (res && s.mode === 'ausgabe') f.start_at.value = toLocalInput(new Date());
   f.geplant_bis.value = res?.geplant_bis ? toLocalInput(res.geplant_bis) : toLocalInput(bis);
-  f.out_km.value = v.km_stand ?? '';
+  f.out_km.value = v?.km_stand ?? '';
 
   bindSeg(f, s);
   photoGroup($('#phFs'), fuehrerschein, { art: 'fuehrerschein', label: 'Foto Führerschein', max: 2000 });
@@ -1440,6 +1470,7 @@ async function viewCheckout(vehicleId, q = {}) {
   // Überschneidung mit anderen Vormerkungen / Vermietung des Fahrzeugs
   const overlaps = () => {
     const a0 = new Date(f.start_at.value || Date.now()).getTime(), a1 = f.geplant_bis.value ? new Date(f.geplant_bis.value).getTime() : Infinity;
+    if (!v) return [];
     return rentals.filter((r) => r.vehicle_id === v.id && r.id !== res?.id && (r.status === 'reserviert' || r.status === 'offen'))
       .filter((r) => { const b0 = new Date(r.start_at).getTime(), b1 = r.geplant_bis ? new Date(r.geplant_bis).getTime() : Infinity; return a0 < b1 && b0 < a1; });
   };
@@ -1450,24 +1481,24 @@ async function viewCheckout(vehicleId, q = {}) {
     $('#lFahrer').textContent = out && !ohne ? 'Name Fahrer *' : 'Name Fahrer';
     $$('.only-out', f).forEach((el) => el.classList.toggle('hide', !out));
     $('#lStart').textContent = out ? 'Ausgabe' : 'Abholung geplant';
-    $('#submitBtn').textContent = out ? (res ? 'Vormerkung ausgeben: Check-Out abschließen' : 'Check-Out abschließen') : (res ? 'Vormerkung speichern' : 'Vormerken');
-    $('#title').innerHTML = `${out ? 'Check-Out' : 'Vormerkung'} <span class="plate">${esc(v.kennzeichen)}</span> <span class="mut">${esc([v.marke, v.modell].filter(Boolean).join(' '))}</span>`;
+    $('#submitBtn').textContent = out ? (res ? 'Vormerkung ausgeben: Check-Out abschließen' : 'Check-Out abschließen') : !v ? (res ? 'Reservierung speichern' : 'Reservieren') : (res ? 'Vormerkung speichern' : 'Vormerken');
+    $('#title').innerHTML = !v ? 'Reservierung <span class="badge resx">noch ohne Fahrzeug</span>' : `${out ? 'Check-Out' : 'Vormerkung'} <span class="plate">${esc(v.kennzeichen)}</span> <span class="mut">${esc([v.marke, v.modell].filter(Boolean).join(' '))}</span>`;
     const ov = overlaps();
-    $('#overlap').innerHTML = (out && v.rental ? `<div class="warnbox">Dieses Fahrzeug ist noch vermietet (Vorgang ${v.rental.id}). Ausgabe erst nach dem Check-In möglich.</div>` : '')
+    $('#overlap').innerHTML = (out && !v ? '<div class="warnbox">Für die Ausgabe bitte oben ein Fahrzeug wählen.</div>' : '') + (out && v?.rental ? `<div class="warnbox">Dieses Fahrzeug ist noch vermietet (Vorgang ${v.rental.id}). Ausgabe erst nach dem Check-In möglich.</div>` : '')
       + (ov.length ? `<div class="warnbox">Überschneidung mit: ${ov.map((r) => `${r.status === 'offen' ? 'Vermietung' : 'Vormerkung'} ${r.id} (${esc(kundeLabel(r))}, ${fmtDT(r.start_at)} bis ${r.geplant_bis ? fmtDT(r.geplant_bis) : 'offen'})`).join('; ')}</div>` : '');
   };
   $('[data-seg=mode]', f).addEventListener('click', () => setTimeout(apply));
   $('#schluessel').onchange = apply;
   f.vehicle_id.onchange = () => {
-    const nv = vs.find((x) => x.id === Number(f.vehicle_id.value));
-    if (f.out_km.value === String(v.km_stand ?? '')) f.out_km.value = nv.km_stand ?? '';
+    const nv = vs.find((x) => x.id === Number(f.vehicle_id.value)) || null;
+    if (f.out_km.value === String(v?.km_stand ?? '')) f.out_km.value = nv?.km_stand ?? '';
     v = nv; apply();
   };
   f.start_at.onchange = f.geplant_bis.onchange = apply;
   // Km-Stand läuft im Fahrzeugstamm weiter: Hinweis, wenn kleiner als der letzte bekannte Stand
-  const kmLow = () => f.out_km.value !== '' && v.km_stand != null && int(f.out_km.value) < v.km_stand;
+  const kmLow = () => f.out_km.value !== '' && v?.km_stand != null && int(f.out_km.value) < v.km_stand;
   const kmHint = () => {
-    $('#kmHint').innerHTML = v.km_stand == null ? '' : kmLow()
+    $('#kmHint').innerHTML = v?.km_stand == null ? '' : kmLow()
       ? `<div class="warnbox" style="margin:0">Kleiner als der letzte bekannte Km-Stand im Fahrzeugstamm (<b>${fmtKm(v.km_stand)}</b>). Bitte Tacho prüfen.</div>`
       : `<span class="mut">Letzter Stand im Fahrzeugstamm: ${fmtKm(v.km_stand)}</span>`;
   };
@@ -1512,7 +1543,8 @@ async function viewCheckout(vehicleId, q = {}) {
   f.onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(f));
-    const vid = Number(fd.vehicle_id); delete fd.vehicle_id;
+    const vid = fd.vehicle_id ? Number(fd.vehicle_id) : null; delete fd.vehicle_id;
+    if (s.mode === 'ausgabe' && vid == null) return toast('Für die Ausgabe ein Fahrzeug wählen', true);
     fd.kostenlos = $('#kostenlos').checked;
     if (!fd.kunde_name && !fd.kunde_firma) return toast('Kunde (Firma oder Name) fehlt', true);
     const ohne = s.mode === 'ausgabe' && $('#schluessel').checked;
@@ -1526,6 +1558,7 @@ async function viewCheckout(vehicleId, q = {}) {
 
     if (s.mode === 'vormerken') {
       if (ov.length && !confirm('Der Zeitraum überschneidet sich mit einer anderen Vormerkung oder Vermietung dieses Fahrzeugs. Trotzdem speichern?')) return;
+      const art = vid == null ? 'Reservierung' : 'Vormerkung';
       if (Buero.on) {
         busy(true, 'Wird an GitHub gesendet...');
         try {
@@ -1534,7 +1567,7 @@ async function viewCheckout(vehicleId, q = {}) {
           const tablet = !!res && (!res.buero_pending || res.rental_id != null);
           if (tablet) { e.rental_id = res.id; e.op = 'put'; }
           await Buero.write(e.id, e, !res, tablet);
-          busy(false); toast('Vormerkung gespeichert. Das Tablet übernimmt sie bei der nächsten Verbindung.');
+          busy(false); toast(`${art} gespeichert. Das Tablet übernimmt sie bei der nächsten Verbindung.`);
           location.hash = `#/vorgang/${e.id}`;
         } catch (err) { busy(false); toast(err.message, true); }
         return;
@@ -1546,7 +1579,7 @@ async function viewCheckout(vehicleId, q = {}) {
         r.id = await DB.put('rentals', r);
         if (removed.length) await DB.tx(['photos'], 'readwrite', (t) => removed.forEach((id) => t.objectStore('photos').delete(id)));
         await savePhotos(r.id, 'checkout', [...newPhotos(fuehrerschein), ...newPhotos(ausweis)], []);
-        busy(false); toast('Vormerkung gespeichert');
+        busy(false); toast(`${art} gespeichert`);
         location.hash = `#/vorgang/${r.id}`;
       } catch (err) { busy(false); toast('Fehler beim Speichern: ' + err.message, true); }
       return;
@@ -1707,10 +1740,10 @@ async function viewRentals() {
       .sort((a, b) => b.id - a.id);
     const ok = (r) => { if (r.status === 'reserviert') return '-'; const p = r.status === 'offen' ? 'out_' : 'in_'; return `${r[p + 'mail'] ? '✔' : '<span style="color:var(--bad)">✖</span>'} / ${r[p + 'cloud'] ? '✔' : '<span style="color:var(--bad)">✖</span>'}`; };
     $('#list').innerHTML = list.length ? `<table><tr><th>Nr.</th><th>Fahrzeug</th><th>Mieter / Fahrer</th><th>Ausgabe</th><th>Rückgabe</th><th>Km</th><th class="num">Kosten netto</th><th>Mail/Cloud</th></tr>
-      ${list.map((r) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${esc(vmap[r.vehicle_id]?.kennzeichen)}</b>${r.auftrag_nr ? `<br><span class="mut">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</td>
+      ${list.map((r) => `<tr class="click" data-id="${r.id}"><td>${r.id}</td><td><b>${r.vehicle_id == null ? '<span class="badge resx">ohne Fahrzeug</span>' : esc(vmap[r.vehicle_id]?.kennzeichen)}</b>${r.auftrag_nr ? `<br><span class="mut">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</td>
         <td>${esc(r.kunde_firma || r.kunde_name)}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}<br><span class="mut">${esc(r.fahrer_name || '')}</span></td>
         <td>${fmtDT(r.start_at)}</td>
-        <td>${r.status === 'reserviert' ? `<span class="badge res">vorgemerkt</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : r.status === 'offen' ? `<span class="badge vermietet">offen</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : fmtDT(r.in_at)}${verspaetung(r) ? `<br><span class="badge spaet">${dauerText(verspaetung(r))} ${r.status === 'offen' ? 'überfällig' : 'zu spät'}</span>` : ''}${r.in_neue_schaeden ? '<br><span class="badge bad">neue Schäden</span>' : ''}</td>
+        <td>${r.status === 'reserviert' ? `<span class="badge ${r.vehicle_id == null ? 'resx">reserviert' : 'res">vorgemerkt'}</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : r.status === 'offen' ? `<span class="badge vermietet">offen</span><br><span class="mut">bis ${fmtDT(r.geplant_bis) || '-'}</span>` : fmtDT(r.in_at)}${verspaetung(r) ? `<br><span class="badge spaet">${dauerText(verspaetung(r))} ${r.status === 'offen' ? 'überfällig' : 'zu spät'}</span>` : ''}${r.in_neue_schaeden ? '<br><span class="badge bad">neue Schäden</span>' : ''}</td>
         <td>${r.in_km != null && r.out_km != null ? (r.in_km - r.out_km).toLocaleString('de-DE') : '-'}</td>
         <td class="num">${r.status === 'abgeschlossen' ? (() => { const k = kosten(r, st); return `<b>${fmtEur(k.summe)}</b>${r.kostenlos ? '<br><span class="badge frei">kostenlos</span>' : ''}${k.zusatz ? `<br><span class="mut">inkl. Zusatz ${fmtEur(k.zusatz)}</span>` : ''}`; })() : '-'}</td>
         <td>${ok(r)}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vorgänge.</p>';
@@ -1743,7 +1776,7 @@ function rentalsCsv(list, vmap, st) {
 async function viewRental(id, q = {}) {
   const r = await DB.get('rentals', id);
   if (!r) throw new Error('Vorgang nicht gefunden');
-  const [v, photos, st] = await Promise.all([DB.get('vehicles', r.vehicle_id), DB.photosOf(id), getSettings()]);
+  const [v, photos, st] = await Promise.all([r.vehicle_id != null ? DB.get('vehicles', r.vehicle_id) : null, DB.photosOf(id), getSettings()]);
   if (r.status === 'reserviert') return viewReservation(r, v, photos);
   const done = r.status === 'abgeschlossen';
   const P = done ? 'in_' : 'out_';
@@ -1905,12 +1938,13 @@ function cloudCard(r, st) {
 }
 
 async function viewReservation(r, v, photos) {
-  const busyV = (await vehiclesWithRental()).find((x) => x.id === r.vehicle_id)?.rental;
+  const busyV = v ? (await vehiclesWithRental()).find((x) => x.id === r.vehicle_id)?.rental : null;
   const cust = r.customer_id ? await DB.get('customers', r.customer_id) : null;
-  app.innerHTML = `<h1>Vormerkung ${r.id} <span class="plate">${esc(v.kennzeichen)}</span> <span class="badge res">vorgemerkt</span>${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}${r.auftrag_nr ? ` <span class="badge auftrag">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</h1>
+  app.innerHTML = `<h1>${v ? `Vormerkung ${r.id} <span class="plate">${esc(v.kennzeichen)}</span> <span class="badge res">vorgemerkt</span>` : `Reservierung ${r.id} <span class="badge resx">noch ohne Fahrzeug</span>`}${r.kostenlos ? ' <span class="badge frei">kostenlos</span>' : ''}${r.auftrag_nr ? ` <span class="badge auftrag">Auftrag ${esc(r.auftrag_nr)}</span>` : ''}</h1>
     ${cust?.gesperrt ? '<div class="warnbox">Im Kundenstamm ist für diesen Kunden „Auftragsanlage sperren“ gesetzt.</div>' : ''}
     <div class="card"><div class="kv">
-      <div>Fahrzeug</div><div>${esc(v.kennzeichen)} ${esc([v.marke, v.modell].filter(Boolean).join(' '))}</div>
+      <div>Fahrzeug</div><div>${v ? `${esc(v.kennzeichen)} ${esc([v.marke, v.modell].filter(Boolean).join(' '))}` : `<b>noch keins</b> <a class="btn small" href="#/zuordnen/${r.id}" style="margin-left:8px">Fahrzeug zuordnen</a>`}</div>
+      <div>Kundenfahrzeug</div><div>${esc(r.kunde_fahrzeug || '-')}</div>
       <div>Abholung</div><div>${fmtDT(r.start_at)}</div><div>Rückgabe geplant</div><div>${fmtDT(r.geplant_bis) || 'offen'}</div>
       <div>Kunde</div><div>${cust ? `<a href="#/kunde/${cust.id}">${esc(kundeLabel(r))}</a>` : esc(kundeLabel(r))}${r.kunde_nr ? ' (Kd-Nr. ' + esc(r.kunde_nr) + ')' : ''}</div>
       <div>Anschrift</div><div>${esc(kundeAdr(r) || '-')}</div>
@@ -1924,23 +1958,83 @@ async function viewReservation(r, v, photos) {
     ${photos.length ? `<div class="photos">${photos.map((p) => `<div class="ph"><img src="${p.data}" loading="lazy"><div class="cap">${esc(ART[p.art] || p.art)}</div></div>`).join('')}</div>` : ''}
     ${busyV ? `<div class="warnbox" style="margin-top:12px">Das Fahrzeug ist noch vermietet (<a href="#/vorgang/${busyV.id}">Vorgang ${busyV.id}</a>). Ausgabe erst nach dem Check-In oder mit anderem Fahrzeug über „Bearbeiten“.</div>` : ''}
     ${Buero.on && r.buero_pending ? `<div class="status-line" style="margin-top:12px">${r.rental_id != null ? 'Änderung' : 'Vormerkung'} noch nicht am Tablet. Das Tablet übernimmt sie bei der nächsten Verbindung.</div>` : ''}
-    <div class="actions">${busyV ? '' : `<a class="btn ok no-buero" href="#/checkout/${r.vehicle_id}?res=${r.id}">Jetzt ausgeben (Check-Out)</a>`}
-      <a class="btn sec" href="#/checkout/${r.vehicle_id}?res=${r.id}&mode=vormerken">Bearbeiten</a>
-      <button class="btn bad small" id="delR">Vormerkung löschen</button></div></div>`;
-  $('#delR').onclick = async () => {
-    if (!confirm(`Vormerkung ${r.id} löschen?`)) return;
+    <div class="actions">${!v ? `<a class="btn ok" href="#/zuordnen/${r.id}">Fahrzeug zuordnen</a>` : busyV ? '' : `<a class="btn ok no-buero" href="#/checkout/${r.vehicle_id}?res=${r.id}">Jetzt ausgeben (Check-Out)</a>`}
+      ${v ? `<a class="btn sec" href="#/zuordnen/${r.id}">Anderes Fahrzeug</a>` : ''}
+      <a class="btn sec" href="#/checkout/${r.vehicle_id || 0}?res=${r.id}&mode=vormerken">Bearbeiten</a>
+      <button class="btn bad small" id="delR">${v ? 'Vormerkung' : 'Reservierung'} löschen</button></div></div>`;
+  $('#delR').onclick = () => loescheVormerkung(r, photos);
+}
+// Vormerkung / Reservierung löschen (Tablet direkt, PC über vormerkungen.json)
+async function loescheVormerkung(r, photos) {
+  {
+    if (!confirm(`${r.vehicle_id != null ? 'Vormerkung' : 'Reservierung'} ${r.id} (${kundeLabel(r)}) löschen?`)) return;
+    if (!photos) photos = await DB.photosOf(r.id);
     if (Buero.on) {
       busy(true, 'Wird an GitHub gesendet...');
       const tablet = !r.buero_pending || r.rental_id != null;
       try {
         await Buero.write(r.id, tablet ? { id: r.id, rental_id: r.id, op: 'del', geaendert: new Date().toISOString() } : null, false, tablet);
-        busy(false); toast(tablet ? 'Vormerkung gelöscht. Das Tablet übernimmt das bei der nächsten Verbindung.' : 'Vormerkung gelöscht'); location.hash = '#/';
+        busy(false); toast(tablet ? 'Gelöscht. Das Tablet übernimmt das bei der nächsten Verbindung.' : 'Gelöscht'); if (location.hash === '#/' || location.hash === '') route(); else location.hash = '#/';
       } catch (err) { busy(false); toast(err.message, true); }
       return;
     }
     await DB.tx(['rentals', 'photos'], 'readwrite', (t) => { t.objectStore('rentals').delete(r.id); photos.forEach((p) => t.objectStore('photos').delete(p.id)); });
-    toast('Vormerkung gelöscht'); location.hash = '#/';
+    toast('Gelöscht'); if (location.hash === '#/' || location.hash === '') route(); else location.hash = '#/';
+  }
+}
+// Vormerkung/Reservierung ändern (z.B. Fahrzeug zuordnen): Tablet direkt, PC wie beim Bearbeiten über vormerkungen.json
+async function aendereVormerkung(res, changes) {
+  if (Buero.on) {
+    const { buero_pending, status, ...rest } = res;
+    const e = { ...rest, ...changes, id: res.id, geaendert: new Date().toISOString() };
+    const tablet = !res.buero_pending || res.rental_id != null;
+    if (tablet) { e.rental_id = res.id; e.op = 'put'; }
+    await Buero.write(e.id, e, false, tablet);
+    return 'buero';
+  }
+  await DB.put('rentals', { ...res, ...changes });
+  return 'tablet';
+}
+// Reservierung einem Fahrzeug zuordnen: freie Fahrzeuge im Zeitraum zuerst
+async function viewAssign(id) {
+  const r = await DB.get('rentals', id);
+  if (!r || r.status !== 'reserviert') { location.hash = `#/vorgang/${id}`; return; }
+  const [vs, rs] = await Promise.all([vehiclesWithRental(), DB.all('rentals')]);
+  const a0 = new Date(r.start_at).getTime(), a1 = r.geplant_bis ? new Date(r.geplant_bis).getTime() : a0 + 864e5;
+  const ende = (x) => (x.status === 'offen' ? Math.max(Date.now(), x.geplant_bis ? new Date(x.geplant_bis).getTime() : Infinity) : x.geplant_bis ? new Date(x.geplant_bis).getTime() : Infinity);
+  const list = vs.filter((v) => v.aktiv !== false).map((v) => {
+    const konf = rs.filter((x) => x.vehicle_id === v.id && x.id !== r.id && (x.status === 'offen' || x.status === 'reserviert'))
+      .filter((x) => new Date(x.start_at).getTime() < a1 && a0 < ende(x));
+    return { v, konf };
+  }).sort((x, y) => (x.konf.length > 0) - (y.konf.length > 0) || (x.v.status === 'werkstatt') - (y.v.status === 'werkstatt') || x.v.kennzeichen.localeCompare(y.v.kennzeichen));
+  app.innerHTML = `<h1>Fahrzeug zuordnen</h1>
+    <div class="card"><div class="kv">
+      <div>Reservierung</div><div><a href="#/vorgang/${r.id}">Nr. ${r.id}</a>: <b>${esc(kundeLabel(r))}</b>${r.fahrer_name ? ', ' + esc(r.fahrer_name) : ''}</div>
+      <div>Zeitraum</div><div>${fmtDT(r.start_at)} bis ${fmtDT(r.geplant_bis) || 'offen'}</div>
+      <div>Kundenfahrzeug</div><div>${esc(r.kunde_fahrzeug || '-')}</div>
+    </div></div>
+    <div class="card"><h2>Leihfahrzeuge</h2><table>
+      ${list.map(({ v, konf }) => `<tr><td><span class="plate">${esc(v.kennzeichen)}</span> <span class="mut">${esc([v.marke, v.modell].filter(Boolean).join(' '))}</span></td>
+        <td>${konf.length ? konf.map((x) => `<span class="badge ${x.status === 'offen' ? 'vermietet' : 'res'}">${x.status === 'offen' ? 'vermietet' : 'vorgemerkt'}</span> ${esc(kundeLabel(x))}, ${fmtDT(x.start_at)} bis ${fmtDT(x.geplant_bis) || 'offen'}`).join('<br>') : '<span class="badge verfuegbar">frei im Zeitraum</span>'}${v.status === 'werkstatt' ? ' <span class="badge werkstatt">Werkstatt</span>' : ''}</td>
+        <td style="text-align:right">${v.id === r.vehicle_id ? '<b>zugeordnet</b>' : `<button class="btn small ${konf.length ? 'sec' : 'ok'}" data-zu="${v.id}">${konf.length ? 'Trotzdem zuordnen' : 'Zuordnen'}</button>`}</td></tr>`).join('')}
+    </table>
+    ${r.vehicle_id != null ? '<div class="actions"><button class="btn sec small" id="zuWeg">Zuordnung aufheben (zurück in die Reservierungsliste)</button></div>' : ''}</div>`;
+  const setze = async (vid) => {
+    busy(true, Buero.on ? 'Wird an GitHub gesendet...' : 'Wird gespeichert...');
+    try {
+      const wo = await aendereVormerkung(r, { vehicle_id: vid });
+      busy(false);
+      const kz = vs.find((x) => x.id === vid)?.kennzeichen;
+      toast(vid == null ? 'Zuordnung aufgehoben' : `${kz} zugeordnet${wo === 'buero' ? '. Das Tablet übernimmt das bei der nächsten Verbindung.' : ''}`);
+      location.hash = '#/';
+    } catch (err) { busy(false); toast(err.message, true); }
   };
+  $$('[data-zu]').forEach((b) => b.onclick = () => {
+    const x = list.find((y) => y.v.id === Number(b.dataset.zu));
+    if (x.konf.length && !confirm(`${x.v.kennzeichen} ist im Zeitraum schon belegt. Trotzdem zuordnen?`)) return;
+    setze(x.v.id);
+  });
+  if ($('#zuWeg')) $('#zuWeg').onclick = () => setze(null);
 }
 
 // ================= Auswertung =================
@@ -1949,12 +2043,12 @@ async function viewReservation(r, v, photos) {
 async function viewReport(q = {}) {
   const now = new Date();
   const m = /^\d{4}-\d{2}$/.test(q.m || '') ? q.m : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const ansicht = q.ansicht === 'liste' ? 'liste' : 'kalender';
+  const ansicht = ['liste', 'plan'].includes(q.ansicht) ? q.ansicht : 'kalender';
   const [Y, M] = m.split('-').map(Number);
   const mStart = new Date(Y, M - 1, 1), mEnd = new Date(Y, M, 1), nDays = new Date(Y, M, 0).getDate();
   const [rs, vs, st] = await Promise.all([DB.all('rentals'), DB.all('vehicles'), getSettings()]);
   const vmap = Object.fromEntries(vs.map((v) => [v.id, v]));
-  const plate = (r) => vmap[r.vehicle_id]?.kennzeichen || '?';
+  const plate = (r) => (r.vehicle_id == null ? 'ohne Fzg.' : vmap[r.vehicle_id]?.kennzeichen || '?');
   const ende = (r) => (r.status === 'abgeschlossen' ? new Date(r.in_at || r.start_at)
     : r.status === 'reserviert' ? new Date(r.geplant_bis || r.start_at) : new Date(Math.max(Date.now(), new Date(r.geplant_bis || 0))));
   const items = rs.filter((r) => r.start_at).map((r) => ({ r, a: new Date(r.start_at), b: ende(r) }))
@@ -1988,11 +2082,38 @@ async function viewReport(q = {}) {
     for (let i = 0; i < lead; i++) cells.push('<div class="day leer"></div>');
     for (let d = 1; d <= nDays; d++) {
       const wd = (lead + d - 1) % 7;
-      const es = items.filter((x) => covers(x, d)).map(({ r }) => `<a class="cal-e ${r.status === 'reserviert' ? 'res' : ''} ${r.kostenlos ? 'frei' : ''}" href="#/vorgang/${r.id}" title="${esc(plate(r) + ': ' + kundeLabel(r))}">${r.kostenlos ? '<span class="eur">0 €</span> ' : ''}<b>${esc(plate(r))}</b> ${esc(kurz(r))}</a>`).join('');
+      const es = items.filter((x) => covers(x, d)).map(({ r }) => `<a class="cal-e ${r.status === 'reserviert' ? (r.vehicle_id == null ? 'resx' : 'res') : ''} ${r.kostenlos ? 'frei' : ''}" href="#/vorgang/${r.id}" title="${esc(plate(r) + ': ' + kundeLabel(r))}">${r.kostenlos ? '<span class="eur">0 €</span> ' : ''}<b>${esc(plate(r))}</b> ${esc(kurz(r))}</a>`).join('');
       cells.push(`<div class="day ${wd > 4 ? 'we' : ''} ${d === heute ? 'heute' : ''}"><div class="nr">${d}</div>${es}</div>`);
     }
     body = `<div class="card"><div class="cal">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((w) => `<div class="wd">${w}</div>`).join('')}${cells.join('')}</div>
-      <p class="mut" style="margin-top:10px"><span class="cal-e" style="display:inline-block">vermietet</span> <span class="cal-e res" style="display:inline-block">vorgemerkt</span> <span class="cal-e frei" style="display:inline-block"><span class="eur">0 €</span> kostenlos</span></p></div>`;
+      <p class="mut" style="margin-top:10px"><span class="cal-e" style="display:inline-block">vermietet</span> <span class="cal-e res" style="display:inline-block">vorgemerkt</span> <span class="cal-e resx" style="display:inline-block">reserviert, ohne Fahrzeug</span> <span class="cal-e frei" style="display:inline-block"><span class="eur">0 €</span> kostenlos</span></p></div>`;
+  } else if (ansicht === 'plan') {
+    // Balkenplan: je Leihfahrzeug eine Zeile, Reservierungen ohne Fahrzeug unten
+    const t0 = mStart.getTime(), span = mEnd.getTime() - t0;
+    const pos = (t) => Math.max(0, Math.min(100, ((t - t0) / span) * 100));
+    const heuteNr = now.getFullYear() === Y && now.getMonth() === M - 1 ? now.getDate() : 0;
+    const tage = Array.from({ length: nDays }, (_, i) => i + 1);
+    const raster = (kopf) => tage.map((d) => { const wd = new Date(Y, M - 1, d).getDay(); return `<div class="pday ${wd === 0 || wd === 6 ? 'we' : ''} ${d === heuteNr ? 'heute' : ''}" style="left:${((d - 1) / nDays) * 100}%;width:${100 / nDays}%">${kopf ? d : ''}</div>`; }).join('');
+    const art = (r) => (r.status === 'abgeschlossen' ? 'done' : r.status === 'offen' ? (verspaetung(r) > 0 ? 'ueber' : 'miete') : r.vehicle_id == null ? 'resx' : 'res');
+    const zeile = (label, list) => {
+      const bahnen = [];
+      const bars = list.sort((x, y) => x.a - y.a).map((x) => {
+        let i = bahnen.findIndex((e) => e <= new Date(x.a).setHours(0, 0, 0, 0)); if (i < 0) { i = bahnen.length; bahnen.push(0); }
+        bahnen[i] = new Date(x.b).setHours(24, 0, 0, 0);
+        const tagA = new Date(x.a); tagA.setHours(0, 0, 0, 0); const tagB = new Date(x.b); tagB.setHours(24, 0, 0, 0); // ganze Tage füllen
+        const l = pos(tagA.getTime()), w = Math.max(pos(tagB.getTime()) - l, 100 / nDays);
+        const r = x.r, txt = `${kurz(r)}${r.kunde_fahrzeug ? ' · ' + r.kunde_fahrzeug : ''}`;
+        return `<a class="bar ${art(r)} ${r.kostenlos ? 'frei' : ''}" href="#/vorgang/${r.id}" style="left:${l}%;width:${w}%;top:${i * 26 + 4}px" title="${esc(kundeLabel(r) + (r.fahrer_name ? ', ' + r.fahrer_name : '') + ': ' + fmtDT(r.start_at) + ' bis ' + (fmtDT(r.status === 'abgeschlossen' ? r.in_at : r.geplant_bis) || 'offen'))}">${esc(txt)}</a>`;
+      }).join('');
+      return `<div class="prow"><div class="plab">${label}</div><div class="ptrack" style="height:${Math.max(1, bahnen.length) * 26 + 8}px">${raster(false)}${bars}</div></div>`;
+    };
+    const fz = vs.filter((v) => v.aktiv !== false || items.some((x) => x.r.vehicle_id === v.id));
+    const ohne = items.filter((x) => x.r.vehicle_id == null);
+    body = `<div class="card plan" style="overflow-x:auto"><div style="min-width:760px">
+      <div class="prow phead"><div class="plab"></div><div class="ptrack">${raster(true)}</div></div>
+      ${fz.map((v) => zeile(`<span class="plate" style="font-size:12px;padding:1px 5px">${esc(v.kennzeichen)}</span>`, items.filter((x) => x.r.vehicle_id === v.id))).join('')}
+      ${zeile('<span style="color:#5a2f8f">Ohne Fahrzeug</span>', ohne)}</div>
+      <p class="leg" style="margin:12px 0 0"><span style="background:var(--blue)">vermietet</span><span style="background:#7a0a10">überfällig</span><span style="background:var(--res)">vorgemerkt</span><span style="background:#6b3fa0">reserviert, ohne Fahrzeug</span><span style="background:#9aa3ae">zurückgegeben</span></p></div>`;
   } else {
     body = `<div class="card"><h2>Kunden im ${esc(titel)}</h2>${kList.length ? `<table><tr><th>Kunde</th><th>Vermietungen</th><th>Tage</th><th>davon kostenlos</th><th>verspätet</th><th>Betrag netto</th><th>Fahrzeuge</th></tr>
       ${kList.map((k) => `<tr><td>${k.cid ? `<a href="#/kunde/${k.cid}">${esc(k.label)}</a>` : esc(k.label)}</td><td>${k.n}</td><td>${k.tage}</td><td>${k.frei ? `<span class="badge frei">${k.frei}</span>` : '-'}</td><td>${k.spaet ? `<span class="badge spaet">${k.spaet}</span>` : '-'}</td><td class="num">${fmtEur(k.betrag)}</td><td>${esc([...k.kz].join(', '))}</td></tr>`).join('')}</table>` : '<p class="mut">Keine Vermietungen in diesem Monat.</p>'}</div>
@@ -2012,6 +2133,7 @@ async function viewReport(q = {}) {
       <a class="btn sec small" href="${link(shift(1), ansicht)}">Nächster Monat ›</a>
       <span style="flex:1"></span>
       <a class="btn small ${ansicht === 'kalender' ? '' : 'sec'}" href="${link(m, 'kalender')}">Kalender</a>
+      <a class="btn small ${ansicht === 'plan' ? '' : 'sec'}" href="${link(m, 'plan')}">Belegungsplan</a>
       <a class="btn small ${ansicht === 'liste' ? '' : 'sec'}" href="${link(m, 'liste')}">Text</a>
       <button class="btn sec small" id="csv">CSV</button><button class="btn sec small" id="druck">Drucken</button>
     </div>
