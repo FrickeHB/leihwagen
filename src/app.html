@@ -16,6 +16,11 @@ body { margin:0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-ser
 .brand { font-weight:700; font-size:20px; } .brand span { font-weight:400; opacity:.8; }
 nav a { color:#fff; text-decoration:none; padding:10px 14px; border-radius:8px; opacity:.85; }
 nav a.active { background:rgba(255,255,255,.18); opacity:1; }
+.spgrid { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; }
+.sptile { border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; background:#f8fafc; }
+.spbig { font-size:1.6em; font-weight:800; margin:4px 0; }
+tr.zu td { opacity:.55; }
+th.num { text-align:right; }
 main { max-width:1100px; margin:0 auto; padding:18px; }
 h1 { font-size:24px; margin:4px 0 16px; } h2 { font-size:19px; margin:0 0 12px; color:var(--blue); }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; }
@@ -140,6 +145,7 @@ td.num { text-align:right; white-space:nowrap; }
     <a href="#/vorgaenge" data-nav="/vorgaenge">Vorgänge</a>
     <a href="#/kunden" data-nav="/kunden">Kunden</a>
     <a href="#/auswertung" data-nav="/auswertung">Auswertung</a>
+    <a href="#/sprit" data-nav="/sprit">Kraftstoffpreise</a>
     <a href="#/einstellungen" data-nav="/einstellungen">Einstellungen</a>
   </nav>
 </header>
@@ -206,6 +212,9 @@ const DEFAULTS = {
   cloud_link: '',
   tagesgebuehr: '35,00',
   tankpauschale: '25,00',
+  neue_regeln: '',
+  km_frei: '100',
+  km_satz: '1,70',
   vereinbarung: [
     'Bei nicht voll nachgefülltem Tank wird bei Abgabe des Fahrzeuges eine Service-Pauschale von 25,00 € fällig + angefallene Tankrechnung.',
     'Das Fahrzeug kann nur bei Vorlage eines gültigen Führerscheins übergeben werden.',
@@ -532,6 +541,7 @@ const Sync = {
     if (!c || !navigator.onLine || Buero.on) return;
     try {
       const [st, rem, vs, rs] = await Promise.all([Sync.state(), Sync.remote(c), DB.all('vehicles'), DB.all('rentals')]);
+      await Sprit.sync(c, rem).catch(() => {});
       if (rem.files['daten.json'] && !vs.length && !rs.length) {
         busy(true, 'Sicherung wird aus GitHub geladen...');
         try { const d = await Sync.down(rem); toast(`Sicherung vom ${fmtDT(d.erstellt)} übernommen`); } finally { busy(false); }
@@ -560,6 +570,7 @@ const Buero = {
     let changed = false;
     try {
       const [st, rem] = await Promise.all([Sync.state(), Sync.remote(c)]);
+      if (await Sprit.sync(c, rem).catch(() => false)) changed = (location.hash || '').startsWith('#/sprit');
       if (rem.files['daten.json'] && rem.files['daten.json'] !== st.datenSha) {
         const d = await Sync.down(rem);
         await Buero.setInfo({ stand: d.erstellt });
@@ -890,9 +901,76 @@ function kosten(r, st, jetzt = new Date()) {
   const tage = r.status === 'reserviert' ? 0 : done ? (r.in_tage || kalendertage(r.start_at, r.in_at) || 0) : (kalendertage(r.start_at, jetzt) || 0);
   const miete = r.kostenlos ? 0 : Math.round(tage * satz * 100) / 100;
   const z = r.zusatz || {};
-  const zusatz = ZUSATZ.reduce((t, [k]) => t + euro(z[k]), 0);
-  return { satz, tage, miete, zusatz, summe: Math.round((miete + zusatz) * 100) / 100, done };
+  const zusatzManuell = ZUSATZ.reduce((t, [k]) => t + euro(z[k]), 0);
+  const km = kmKosten(r), sprit = spritKosten(r);
+  const zusatz = Math.round((zusatzManuell + (km?.betrag || 0) + (sprit?.betrag || 0)) * 100) / 100;
+  return { satz, tage, miete, zusatz, zusatzManuell, km, sprit, summe: Math.round((miete + zusatz) * 100) / 100, done };
 }
+// Neue Regeln (Einstellung "neue_regeln", beim Check-Out im Vorgang festgehalten):
+// Freikilometer pro Vermietung, danach Satz je km. Kostenlose Vermietung = keine Km-Kosten.
+function kmKosten(r) {
+  if (r.km_satz == null || r.in_km == null || r.out_km == null) return null;
+  const gefahren = Math.max(0, r.in_km - r.out_km), frei = Number(r.km_frei) || 0, satz = euro(r.km_satz);
+  const mehr = Math.max(0, gefahren - frei);
+  return { gefahren, frei, satz, mehr, betrag: r.kostenlos ? 0 : Math.round(mehr * satz * 100) / 100 };
+}
+// Kraftstoff: fehlende Achtel bis voll x Tankinhalt x Literpreis (Preis beim Check-In festgehalten in r.sprit)
+function spritKosten(r) {
+  const p = r.sprit, t = tankRueck(r);
+  if (!p || t == null || !p.tank_liter || !p.preis) return null;
+  const liter = Math.round(((8 - t) / 8) * p.tank_liter * 10) / 10;
+  return { ...p, tank: t, liter, betrag: Math.round(liter * p.preis * 100) / 100 };
+}
+// ================= Spritpreise (spritpreise.json im Daten-Repo, geschrieben vom GitHub-Job) =================
+const SORTEN = { e5: 'Super E5', e10: 'Super E10', diesel: 'Diesel' };
+const KRAFTSTOFFE = ['Super E5', 'Super E10', 'Diesel', 'Hybrid (Super E5)', 'Hybrid (Super E10)', 'Elektro'];
+const sorteVon = (v) => { const k = String(v?.kraftstoff || ''); return /e10/i.test(k) ? 'e10' : /e5/i.test(k) ? 'e5' : /diesel/i.test(k) ? 'diesel' : null; };
+const tagKey = (d) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const fmtTag = (t) => (t ? t.split('-').reverse().join('.') : '');
+const fmtLiter = (p) => p.toLocaleString('de-DE', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) + ' €/l';
+const Sprit = {
+  async get() { return (await DB.get('kv', 'sprit')) || null; },
+  // neue Datei aus GitHub holen, wenn sie sich geändert hat
+  async sync(c, rem) {
+    const sha = rem.files['spritpreise.json'];
+    if (!sha) return false;
+    const cur = await Sprit.get();
+    if (cur?.sha === sha) return false;
+    const data = await Sync.getJson(c, rem, 'spritpreise.json');
+    await DB.put('kv', { sha, data, geladen: new Date().toISOString() }, 'sprit');
+    return true;
+  },
+  async laden() {
+    const c = await Sync.cfg();
+    if (!c) throw new Error('GitHub-Sicherung ist nicht eingerichtet');
+    return Sprit.sync(c, await Sync.remote(c));
+  },
+  // Tagesdurchschnitt einer Sorte (alle geöffneten Tankstellen, alle Abfragen des Tages)
+  schnitt(data, sorte, tag) { const x = data?.tage?.[tag]?.[sorte]; return x && x.n ? x.s / x.n : null; },
+  // Höchster Tagesdurchschnitt der 7 Tage bis einschließlich "bis"
+  max7(data, sorte, bis = new Date()) {
+    const tage = [];
+    for (let i = 6; i >= 0; i--) { const d = new Date(bis); d.setDate(d.getDate() - i); tage.push(tagKey(d)); }
+    let best = null, mit = 0;
+    for (const t of tage) {
+      const p = Sprit.schnitt(data, sorte, t);
+      if (p == null) continue;
+      mit++;
+      if (!best || p > best.preis) best = { preis: p, tag: t };
+    }
+    return best && { preis: Math.round(best.preis * 1000) / 1000, tag: best.tag, von: tage[0], bis: tage[6], tage_mit_daten: mit };
+  },
+  // Vorschlag für den Check-In. ok=false mit Grund, wenn nicht berechenbar.
+  vorschlag(data, v, bis = new Date()) {
+    const sorte = sorteVon(v);
+    if (!sorte) return { ok: false, grund: v?.kraftstoff === 'Elektro' ? 'Elektrofahrzeug' : 'Kraftstoffart im Fahrzeugstamm fehlt' };
+    const tank_liter = Number(v.tank_liter) || 0;
+    if (!tank_liter) return { ok: false, sorte, grund: 'Tankinhalt (Liter) im Fahrzeugstamm fehlt' };
+    const m = Sprit.max7(data, sorte, bis);
+    if (!m) return { ok: false, sorte, tank_liter, grund: 'Keine Spritpreise der letzten 7 Tage vorhanden' };
+    return { ok: true, sorte, tank_liter, ...m };
+  },
+};
 // Kostenlose Vermietung: Schalter oben im Formular und Text im Vertrag
 const gebuehrText = (st, frei) => (frei ? 'Die Nutzung des Fahrzeugs ist für den Kunden kostenlos.' : `Pro angebrochenen Kalendertag wird eine Gebühr von ${st.tagesgebuehr} € fällig.`);
 // Nachträglich umstellen: der unterschriebene Vertrag behält seinen Text (kostenlos_vertrag)
@@ -1264,6 +1342,7 @@ const routes = [
   [/^\/einstellungen$/, viewSettings],
   [/^\/auswertung$/, viewReport],
   [/^\/zuordnen\/(\d+)$/, viewAssign],
+  [/^\/sprit$/, viewSprit],
 ];
 async function route() {
   const [p, qs] = ((location.hash || '#/').slice(1) || '/').split('?');
@@ -1601,6 +1680,7 @@ async function viewCheckout(vehicleId, q = {}) {
     try {
       base.customer_id = await upsertCustomer(base, customerId);
       const r = { ...base, status: 'offen', vorgemerkt_am: res ? res.created_at : undefined, tagessatz: st.tagesgebuehr,
+        ...(st.neue_regeln ? { neue_regeln: true, km_frei: int(st.km_frei) || 0, km_satz: euro(st.km_satz) } : {}),
         out_km: int(fd.out_km), out_tank: s.out_tank, out_sauber_innen: s.out_sauber_innen, out_sauber_aussen: s.out_sauber_aussen,
         out_signatur: sk, out_sig_vermieter: sv, schluessel_bereit: ohne || undefined };
       if (!res) r.created_at = new Date().toISOString();
@@ -1625,6 +1705,7 @@ async function viewCheckin(id) {
   if (!r) throw new Error('Vorgang nicht gefunden');
   if (r.status !== 'offen') { location.hash = `#/vorgang/${id}`; return; }
   const [v, st] = await Promise.all([DB.get('vehicles', r.vehicle_id), getSettings()]);
+  let spData = (await Sprit.get())?.data;
   const s = { in_tank: null, in_sauber_innen: 'sauber', in_sauber_aussen: 'sauber', fahrzeug_status: 'verfuegbar' };
   const fotos = [], schaeden = [];
   app.innerHTML = `<h1>Check-In <span class="plate">${esc(v.kennzeichen)}</span></h1>
@@ -1644,6 +1725,8 @@ async function viewCheckin(id) {
       <label>Kilometerstand *<input name="in_km" type="number" inputmode="numeric" required min="${r.out_km || 0}"></label></div>
       <div id="kmInfo" class="mut"></div>
       <label style="margin-top:10px">Tankinhalt / Ladestand *</label>${tankHtml('in_tank')}
+      ${r.neue_regeln ? `<div id="spritInfo" class="status-line" style="margin-top:10px">Tankinhalt auswählen, dann erscheinen hier die Kraftstoffkosten.</div>
+      <div id="spritHand" class="row hide" style="margin-top:6px"><label>Literpreis von Hand (€/l, brutto = netto)<input id="spritPreis" inputmode="decimal" placeholder="z.B. 1,859"></label></div>` : ''}
       <div class="row" style="margin-top:14px">
         <label>Nachgetankt (Liter)<input name="in_liter" inputmode="decimal" placeholder="leer = nicht nachgetankt"></label>
         <label>Berechnete Tage (angebrochene Kalendertage)<input name="in_tage" type="number" value="${kalendertage(r.start_at, new Date())}"></label>
@@ -1672,7 +1755,40 @@ async function viewCheckin(id) {
   damageList($('#dmg'), schaeden, { neuDefault: true, readonly: r.out_schaeden || [] });
   const sigK = new SignaturePad($('#sigK')), sigV = new SignaturePad($('#sigV'));
   $$('[data-clear]').forEach((b) => b.onclick = () => (b.dataset.clear === 'sigK' ? sigK : sigV).clear());
-  f.in_km.oninput = () => { $('#kmInfo').textContent = f.in_km.value ? `Gefahren: ${(Number(f.in_km.value) - (r.out_km || 0)).toLocaleString('de-DE')} km` : ''; };
+  f.in_km.oninput = () => {
+    if (!f.in_km.value) { $('#kmInfo').textContent = ''; return; }
+    const gef = Number(f.in_km.value) - (r.out_km || 0);
+    const k = kmKosten({ ...r, in_km: Number(f.in_km.value), kostenlos: $('#kostenlos').checked });
+    $('#kmInfo').textContent = `Gefahren: ${gef.toLocaleString('de-DE')} km` + (k ? (k.mehr ? `, davon ${k.mehr.toLocaleString('de-DE')} km über ${k.frei} Freikilometer × ${fmtEur(k.satz)} = ${fmtEur(k.betrag)}${r.kostenlos || $('#kostenlos').checked ? ' (kostenlos: wird nicht berechnet)' : ''}` : ` (innerhalb ${k.frei} Freikilometer)`) : '');
+  };
+  // Kraftstoffkosten (neue Regeln): höchster Tagesdurchschnitt der letzten 7 Tage, Preis von Hand nur wenn keiner vorhanden
+  const inDatum = () => (f.in_at.value ? new Date(fromLocalInput(f.in_at.value)) : new Date());
+  const spritCalc = () => {
+    if (!r.neue_regeln) return null;
+    const vs = Sprit.vorschlag(spData, v, inDatum());
+    if (!vs.ok && vs.tank_liter) {
+      const hand = euro($('#spritPreis').value);
+      if (hand > 0) return { ok: true, sorte: vs.sorte, tank_liter: vs.tank_liter, preis: hand, hand: true };
+    }
+    return vs;
+  };
+  const spritShow = () => {
+    if (!r.neue_regeln) return;
+    const vs = spritCalc(), box = $('#spritInfo');
+    $('#spritHand').classList.toggle('hide', !(vs && !vs.ok && vs.tank_liter && vs.sorte) && !vs?.hand);
+    if (s.in_tank == null) { box.className = 'status-line'; box.textContent = 'Tankinhalt auswählen, dann erscheinen hier die Kraftstoffkosten.'; return; }
+    if (s.in_tank >= 8) { box.className = 'status-line ok'; box.textContent = 'Tank voll: keine Kraftstoffkosten.'; return; }
+    if (!vs.ok) { box.className = 'status-line'; box.innerHTML = `<b>Kraftstoffkosten nicht berechenbar:</b> ${esc(vs.grund)}.${vs.tank_liter && vs.sorte ? ' Literpreis unten von Hand eintragen.' : ' Bitte im Fahrzeugstamm nachtragen (Einstellungen).'}`; return; }
+    const k = spritKosten({ sprit: vs, in_tank: s.in_tank });
+    box.className = 'status-line ok';
+    box.innerHTML = `Kraftstoff ${esc(SORTEN[vs.sorte])}: fehlt ${8 - s.in_tank}/8 von ${String(vs.tank_liter).replace('.', ',')} l = <b>${String(k.liter).replace('.', ',')} l × ${fmtLiter(vs.preis)} = ${fmtEur(k.betrag)}</b>`
+      + (vs.hand ? ' (Preis von Hand)' : `<br><span class="mut">Höchster Tagesdurchschnitt ${fmtTag(vs.von)} bis ${fmtTag(vs.bis)}: ${fmtTag(vs.tag)}${vs.tage_mit_daten < 7 ? `, nur ${vs.tage_mit_daten} von 7 Tagen mit Preisen` : ''}</span>`);
+  };
+  if (r.neue_regeln) {
+    $$('[data-tank]', f).forEach((g) => g.addEventListener('click', () => setTimeout(spritShow)));
+    $('#spritPreis').oninput = spritShow;
+    Sprit.laden().then(async (neu) => { if (neu) { spData = (await Sprit.get())?.data; spritShow(); } }).catch(() => {});
+  }
   // Schlüssel eingeworfen: genaue Zeit unbekannt, deshalb Vortag 23:59 als Rückgabe vorschlagen (kann geändert werden)
   let inAtVorher = null, inAtVorschlag = null;
   $('#schluessel').onchange = () => {
@@ -1688,7 +1804,7 @@ async function viewCheckin(id) {
       f.in_at.value = inAtVorher; f.in_at.onchange(); inAtVorschlag = null;
     }
   };
-  f.in_at.onchange = () => { if (f.in_at.value) f.in_tage.value = kalendertage(r.start_at, f.in_at.value); };
+  f.in_at.onchange = () => { if (f.in_at.value) f.in_tage.value = kalendertage(r.start_at, f.in_at.value); spritShow(); };
   f.onsubmit = async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(f));
@@ -1696,6 +1812,8 @@ async function viewCheckin(id) {
     if (!auftrag) { toast('Werkstattauftrag (Auftrags-Nr.) fehlt. Ohne Auftragsnummer ist kein Check-In möglich.', true); $('#aufCheckin')?.focus(); $('#aufCheckin')?.scrollIntoView({ block: 'center' }); return; }
     if (s.in_tank == null) return toast('Tankinhalt auswählen', true);
     if (r.out_km != null && int(fd.in_km) < r.out_km) return toast(`Km-Stand kleiner als bei Ausgabe (${r.out_km})`, true);
+    const sp = spritCalc();
+    if (sp && !sp.ok && s.in_tank < 8 && !confirm(`Kraftstoffkosten können nicht berechnet werden (${sp.grund}). Trotzdem abschließen? Der Preis kann später im Vorgang nachgetragen werden.`)) return;
     const ohne = $('#schluessel').checked;
     const sk = ohne ? null : sigK.get(), sv = sigV.get();
     if (!ohne && !sk) return toast('Unterschrift Kunde/Fahrer fehlt (oder „Schlüssel abgegeben ohne Mitarbeiter“ ankreuzen)', true);
@@ -1714,6 +1832,7 @@ async function viewCheckin(id) {
       });
       if (!r.fahrer_name && (fd.fahrer_name || '').trim()) r.fahrer_name = fd.fahrer_name.trim();
       r.auftrag_nr = auftrag;
+      if (sp?.ok) r.sprit = { sorte: sp.sorte, preis: sp.preis, tank_liter: sp.tank_liter, ...(sp.hand ? { hand: true } : { tag: sp.tag, von: sp.von, bis: sp.bis, tage_mit_daten: sp.tage_mit_daten }), am: new Date().toISOString() };
       await DB.put('rentals', r);
       const veh = await DB.get('vehicles', r.vehicle_id);
       if (r.in_km != null) veh.km_stand = r.in_km;
@@ -1766,6 +1885,9 @@ function rentalsCsv(list, vmap, st) {
     ['Km Ausgabe', (r) => r.out_km], ['Km Rückgabe', (r) => r.in_km], ['Gefahren km', (r) => (r.in_km != null && r.out_km != null ? r.in_km - r.out_km : '')],
     ['Tank Ausgabe (/8)', (r) => r.out_tank], ['Tank Rückgabe (/8)', (r) => tankRueck(r)], ['Tage', (r) => r.in_tage], ['Kostenlos', (r) => (r.kostenlos ? 'ja' : '')], ['Verspätung', (r) => (verspaetung(r) ? dauerText(verspaetung(r)) : '')],
     ['Tagessatz netto', (r) => (r.status === 'reserviert' ? '' : eu(kosten(r, st).satz))], ['Miete netto', (r) => (r.status === 'reserviert' ? '' : kosten(r, st).miete.toFixed(2).replace('.', ','))],
+    ['Mehr-km', (r) => kosten(r, st).km?.mehr ?? ''], ['Km-Kosten netto', (r) => (kosten(r, st).km ? eu(kosten(r, st).km.betrag) : '')],
+    ['Kraftstoff Liter', (r) => (kosten(r, st).sprit ? String(kosten(r, st).sprit.liter).replace('.', ',') : '')], ['Kraftstoff €/l', (r) => (kosten(r, st).sprit ? String(kosten(r, st).sprit.preis).replace('.', ',') : '')],
+    ['Kraftstoff netto', (r) => (kosten(r, st).sprit ? eu(kosten(r, st).sprit.betrag) : '')],
     ...ZUSATZ.map(([key, l]) => [l, (r) => kz(r, key)]), ['Sonstiges wofür', (r) => r.zusatz?.text], ['Gesamt netto', (r) => (r.status === 'reserviert' ? '' : kosten(r, st).summe.toFixed(2).replace('.', ','))],
     ['Neue Schäden', (r) => (r.in_neue_schaeden ? 'ja' : '')], ['Mitarbeiter Ausgabe', (r) => r.out_mitarbeiter], ['Mitarbeiter Rückgabe', (r) => r.in_mitarbeiter]];
   const cell = (v) => { const t = String(v ?? ''); return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
@@ -1880,6 +2002,15 @@ async function viewRental(id, q = {}) {
     }
     setTankKorr(r, wert); await DB.put('rentals', r); toast('Tankstand korrigiert'); route();
   };
+  if ($('#spritNachBtn')) $('#spritNachBtn').onclick = async () => {
+    const hand = euro($('#spritNach').value);
+    try { await Sprit.laden(); } catch {}
+    const vs = hand > 0 ? { ok: true, sorte: sorteVon(v), tank_liter: Number(v?.tank_liter) || 0, preis: hand, hand: true } : Sprit.vorschlag((await Sprit.get())?.data, v, new Date(r.in_at));
+    if (!vs.ok) return toast(vs.grund, true);
+    if (!vs.tank_liter) return toast('Tankinhalt (Liter) im Fahrzeugstamm fehlt', true);
+    r.sprit = { sorte: vs.sorte, preis: vs.preis, tank_liter: vs.tank_liter, ...(vs.hand ? { hand: true } : { tag: vs.tag, von: vs.von, bis: vs.bis, tage_mit_daten: vs.tage_mit_daten }), am: new Date().toISOString() };
+    await DB.put('rentals', r); toast('Kraftstoffkosten berechnet'); route();
+  };
   $('#zusSave').onclick = async () => {
     const zus = {};
     for (const [k] of ZUSATZ) { const n = k === 'tankpauschale' ? ($('#z_tankpauschale').checked ? euro(st.tankpauschale) : 0) : euro($('#z_' + k).value); if (n) zus[k] = n; }
@@ -1911,11 +2042,14 @@ function kostenCard(r, st) {
   const tank = r.status === 'abgeschlossen' ? `Laut Rücknahme: Tank ${r.out_tank ?? '-'}/8 bei Ausgabe, ${tankRueck(r) ?? '-'}/8 bei Rückgabe${r.in_liter ? ', nachgetankt ' + String(r.in_liter).replace('.', ',') + ' l' : ''}.` : '';
   return `<div class="card" id="kostenCard"><h2>Kosten (intern, netto)</h2><div class="kv">
       <div>Miete${k.done ? '' : ' bisher'}</div><div>${r.kostenlos ? `<span class="badge frei">kostenlos</span> 0,00 €` : `${k.tage} ${k.tage === 1 ? 'Tag' : 'Tage'} × ${fmtEur(k.satz)} = <b>${fmtEur(k.miete)}</b>`}</div>
+      ${k.km ? `<div>Kilometer</div><div>${k.km.gefahren.toLocaleString('de-DE')} km gefahren, ${k.km.frei} frei${k.km.mehr ? `, ${k.km.mehr.toLocaleString('de-DE')} km × ${fmtEur(k.km.satz)} = <b>${fmtEur(k.km.betrag)}</b>${r.kostenlos ? ' (kostenlos)' : ''}` : ': <b>0,00 €</b>'}</div>` : ''}
+      ${k.sprit ? `<div>Kraftstoff</div><div>${k.sprit.tank >= 8 ? 'Tank voll: <b>0,00 €</b>' : `fehlt ${8 - k.sprit.tank}/8 = ${String(k.sprit.liter).replace('.', ',')} l × ${fmtLiter(k.sprit.preis)} = <b>${fmtEur(k.sprit.betrag)}</b>`}<br><span class="mut">${esc(SORTEN[k.sprit.sorte] || '')}, ${k.sprit.hand ? 'Preis von Hand eingetragen' : `höchster Tagesdurchschnitt ${fmtTag(k.sprit.von)} bis ${fmtTag(k.sprit.bis)} (${fmtTag(k.sprit.tag)})`}</span></div>` : ''}
+      ${r.neue_regeln && k.done && !k.sprit && tankRueck(r) < 8 ? `<div>Kraftstoff</div><div><b style="color:var(--bad)">kein Literpreis hinterlegt</b>${Buero.on ? ' <span class="mut">(am Tablet nachtragen)</span>' : ` <input id="spritNach" inputmode="decimal" placeholder="€/l, leer = Durchschnitt" style="max-width:190px;margin:0 6px"><button class="btn small" id="spritNachBtn">Kraftstoffkosten berechnen</button>`}</div>` : ''}
       ${ZUSATZ.filter(([key]) => z[key]).map(([key, l]) => `<div>${esc(l)}${key === 'sonstiges' && z.text ? ' (' + esc(z.text) + ')' : ''}</div><div>${fmtEur(euro(z[key]))}</div>`).join('')}
       <div><b>Gesamt</b></div><div><b id="kostenSumme">${fmtEur(k.summe)}</b>${k.done ? '' : ' <span class="mut">(Stand jetzt, Vorgang noch offen)</span>'}</div></div>
     <h2 style="margin-top:16px">Zusatzkosten</h2>
     <p class="mut" style="margin-top:-6px">Nach der Rücknahme eintragen. Erscheint nur hier, in der Auswertung und im CSV, nicht im Vertrag.${tank ? ' ' + tank : ''}${r.zusatz_pending ? ' <b>Änderung vom Büro, noch nicht am Tablet.</b>' : ''}</p>
-    <label class="frei-box ${z.tankpauschale ? 'on' : ''}" style="margin-bottom:10px"><input type="checkbox" id="z_tankpauschale" ${z.tankpauschale ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on', this.checked)"> Service-Pauschale Nachtanken (${fmtEur(z.tankpauschale ? euro(z.tankpauschale) : euro(st.tankpauschale))})</label>
+    <label class="frei-box ${z.tankpauschale ? 'on' : ''} ${r.neue_regeln && !z.tankpauschale ? 'hide' : ''}" style="margin-bottom:10px"><input type="checkbox" id="z_tankpauschale" ${z.tankpauschale ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on', this.checked)"> Service-Pauschale Nachtanken (${fmtEur(z.tankpauschale ? euro(z.tankpauschale) : euro(st.tankpauschale))})</label>
     <div class="row"><label>Tankrechnung (€)<input id="z_tankrechnung" inputmode="decimal" value="${num(z.tankrechnung)}"></label>
       <label>Reinigung (€)<input id="z_reinigung" inputmode="decimal" value="${num(z.reinigung)}"></label>
       <label>Autowäsche (€)<input id="z_waesche" inputmode="decimal" value="${num(z.waesche)}"></label></div>
@@ -2401,6 +2535,53 @@ async function viewSettingsBuero() {
     localStorage.modus = 'tablet'; location.reload();
   };
 }
+// ================= Kraftstoffpreise =================
+async function viewSprit() {
+  const [sp, vs] = await Promise.all([Sprit.get(), DB.all('vehicles')]);
+  const d = sp?.data;
+  const btn = '<button class="btn sec small" id="spLaden">Aktualisieren</button>';
+  if (!d) {
+    app.innerHTML = `<h1>Kraftstoffpreise</h1><div class="card"><p>Noch keine Spritpreise vorhanden.</p>
+      <p class="mut">Die Preise holt ein GitHub-Job im Daten-Repo stündlich von Tankerkönig. Dafür braucht der Job den API-Schlüssel (Secret TANKERKOENIG_KEY) und den Standort (Variablen SPRIT_LAT, SPRIT_LNG, SPRIT_RADIUS).</p>
+      <div class="actions">${btn}</div></div>`;
+  } else {
+    const heute = new Date();
+    const tage = []; for (let i = 6; i >= 0; i--) { const x = new Date(heute); x.setDate(x.getDate() - i); tage.push(tagKey(x)); }
+    const max = Object.fromEntries(Object.keys(SORTEN).map((k) => [k, Sprit.max7(d, k, heute)]));
+    const preis = (p) => (p == null ? '<span class="mut">-</span>' : fmtLiter(p).replace(' €/l', ''));
+    const ts = (d.tankstellen || []).slice().sort((a, b) => a.km - b.km);
+    const billig = Object.fromEntries(Object.keys(SORTEN).map((k) => [k, Math.min(...ts.filter((t) => t.offen && t[k]).map((t) => t[k]))]));
+    const alt = Date.now() - new Date(d.stand) > 3 * 3600e3;
+    app.innerHTML = `<h1>Kraftstoffpreise</h1>
+    <div class="card"><h2>Gilt heute für Rücknahmen</h2>
+      <p class="mut" style="margin-top:-6px">Höchster Tagesdurchschnitt der letzten 7 Tage (${fmtTag(tage[0])} bis ${fmtTag(tage[6])}), Umkreis ${d.ort?.radius ?? '?'} km. Preis brutto, wird so als netto berechnet.</p>
+      <div class="spgrid">${Object.entries(SORTEN).map(([k, l]) => `<div class="sptile"><div class="mut">${l}</div><div class="spbig">${max[k] ? fmtLiter(max[k].preis) : '-'}</div><div class="mut">${max[k] ? `vom ${fmtTag(max[k].tag)}${max[k].tage_mit_daten < 7 ? `, nur ${max[k].tage_mit_daten} von 7 Tagen` : ''}` : 'keine Daten'}</div></div>`).join('')}</div>
+      <div class="status-line ${alt ? '' : 'ok'}" style="margin-top:12px">Letzte Abfrage: ${fmtDT(d.stand)}${alt ? ' <b>(älter als 3 Stunden)</b>' : ''}</div>
+      <div class="actions">${btn}</div></div>
+    <div class="card"><h2>Tagesdurchschnitt der letzten 7 Tage</h2>
+      <table><tr><th>Tag</th>${Object.values(SORTEN).map((l) => `<th class="num">${l}</th>`).join('')}<th class="num">Abfragen</th></tr>
+      ${tage.slice().reverse().map((t) => `<tr><td>${fmtTag(t)}${t === tagKey(heute) ? ' <span class="badge res">heute</span>' : ''}</td>${Object.keys(SORTEN).map((k) => { const p = Sprit.schnitt(d, k, t); return `<td class="num">${max[k]?.tag === t ? `<b>${preis(p)}</b> <span class="badge spaet">höchster</span>` : preis(p)}</td>`; }).join('')}<td class="num">${d.tage?.[t]?.proben?.length || 0}</td></tr>`).join('')}
+      </table></div>
+    <div class="card"><h2>Unsere Fahrzeuge</h2>
+      <table><tr><th>Kennzeichen</th><th>Kraftstoff</th><th class="num">Tank</th><th class="num">Preis heute</th><th class="num">je 1/8 Tank</th><th class="num">Tank leer bis voll</th></tr>
+      ${vs.filter((v) => v.aktiv !== false).map((v) => { const k = sorteVon(v), m = k && max[k], l = Number(v.tank_liter) || 0;
+        return `<tr><td><b>${esc(v.kennzeichen)}</b></td><td>${esc(v.kraftstoff || '')}${!k && v.kraftstoff !== 'Elektro' ? ' <span class="badge spaet">Sorte fehlt</span>' : ''}</td><td class="num">${l ? String(l).replace('.', ',') + ' l' : '<span class="badge spaet">fehlt</span>'}</td>
+          <td class="num">${m ? fmtLiter(m.preis) : '-'}</td><td class="num">${m && l ? fmtEur(Math.round(Math.round(l / 8 * 10) / 10 * m.preis * 100) / 100) : '-'}</td><td class="num">${m && l ? fmtEur(Math.round(l * m.preis * 100) / 100) : '-'}</td></tr>`; }).join('')}
+      </table><p class="mut">Kraftstoff und Tankinhalt werden unter Einstellungen beim Fahrzeug eingetragen.</p></div>
+    <div class="card"><h2>Tankstellen im Umkreis (Stand ${fmtDT(d.stand)})</h2>
+      <table><tr><th>Tankstelle</th><th>Adresse</th><th class="num">km</th>${Object.values(SORTEN).map((l) => `<th class="num">${l}</th>`).join('')}</tr>
+      ${ts.map((t) => `<tr class="${t.offen ? '' : 'zu'}"><td><b>${esc(t.marke || t.name || '')}</b><br><span class="mut">${esc(t.name || '')}</span>${t.offen ? '' : ' <span class="badge">geschlossen</span>'}</td><td>${esc(t.strasse || '')}<br><span class="mut">${esc([t.plz, t.ort].filter(Boolean).join(' '))}</span></td><td class="num">${String(t.km ?? '').replace('.', ',')}</td>
+        ${Object.keys(SORTEN).map((k) => `<td class="num">${t.offen && t[k] && t[k] === billig[k] ? `<b style="color:var(--ok)">${preis(t[k])}</b>` : preis(t[k])}</td>`).join('')}</tr>`).join('')}
+      </table>
+      <p class="mut">Grün = günstigste geöffnete Tankstelle. Geschlossene Tankstellen zählen nicht in den Durchschnitt.<br>Daten: Tankerkönig (tankerkoenig.de), Markttransparenzstelle für Kraftstoffe, Lizenz CC BY 4.0. Ohne Gewähr.</p></div>`;
+  }
+  $('#spLaden').onclick = async () => {
+    busy(true, 'Spritpreise werden geladen...');
+    try { const neu = await Sprit.laden(); busy(false); toast(neu ? 'Neue Spritpreise geladen' : 'Keine neueren Preise vorhanden'); route(); }
+    catch (e) { busy(false); toast(e.message, true); }
+  };
+}
+
 async function viewSettings() {
   if (Buero.on) return viewSettingsBuero();
   const [vs, st, ss] = await Promise.all([vehiclesWithRental(), getSettings(), Sync.state()]);
@@ -2425,6 +2606,10 @@ async function viewSettings() {
       <label>Cloud-Link (Fricke-Cloud Freigabe)<input name="cloud_link" value="${esc(st.cloud_link)}"></label></div>
       <div class="row"><label>Gebühr pro angebrochenem Kalendertag (€)<input name="tagesgebuehr" value="${esc(st.tagesgebuehr)}"></label>
       <label>Service-Pauschale Nachtanken (€, nur intern)<input name="tankpauschale" value="${esc(st.tankpauschale)}"></label></div>
+      <label class="frei-box ${st.neue_regeln ? 'on' : ''}" style="margin:10px 0"><input type="checkbox" id="neueRegeln" ${st.neue_regeln ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on', this.checked)"> Neue Regeln für Kilometer und Kraftstoff (gilt für Ausgaben ab jetzt)</label>
+      <p class="mut" style="margin-top:-4px">Freikilometer pro Vermietung, danach Preis je Kilometer. Kraftstoff: fehlende Achtel × Tankinhalt × höchster Tagesdurchschnitt der letzten 7 Tage (Reiter Kraftstoffpreise). Die Service-Pauschale entfällt dann.</p>
+      <div class="row"><label>Freikilometer pro Vermietung<input name="km_frei" inputmode="numeric" value="${esc(st.km_frei)}"></label>
+      <label>Preis je Mehrkilometer (€ netto)<input name="km_satz" inputmode="decimal" value="${esc(st.km_satz)}"></label></div>
       <label>Mitarbeiter für die Auswahl bei Ausgabe und Rücknahme (ein Name pro Zeile)<textarea name="mitarbeiter" rows="5" placeholder="leer = Name wird eingetippt">${esc(st.mitarbeiter)}</textarea></label>
       <label>Vereinbarung (eine Zeile pro Punkt, mit "✓" beginnen = Haken statt Punkt)<textarea name="vereinbarung" rows="9">${esc(st.vereinbarung)}</textarea></label>
       <label>Fußzeile im Vertrag<textarea name="fusszeile" rows="4">${esc(st.fusszeile)}</textarea></label>
@@ -2456,7 +2641,8 @@ async function viewSettings() {
       <div class="row"><label>Kennzeichen *<input name="kennzeichen" required value="${esc(v.kennzeichen)}" style="text-transform:uppercase" placeholder="HB-AB755"></label>
       <label>Marke<input name="marke" value="${esc(v.marke)}"></label><label>Modell<input name="modell" value="${esc(v.modell)}"></label></div>
       <div class="row"><label>Farbe<input name="farbe" value="${esc(v.farbe)}"></label><label>FIN<input name="fin" value="${esc(v.fin)}"></label>
-      <label>Kraftstoff<select name="kraftstoff">${['Benzin', 'Diesel', 'Hybrid', 'Elektro'].map((k) => `<option ${v.kraftstoff === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label></div>
+      <label>Kraftstoff<select name="kraftstoff">${v.kraftstoff && !KRAFTSTOFFE.includes(v.kraftstoff) ? `<option selected value="${esc(v.kraftstoff)}">${esc(v.kraftstoff)} (bitte Sorte wählen)</option>` : ''}${KRAFTSTOFFE.map((k) => `<option ${v.kraftstoff === k ? 'selected' : ''}>${k}</option>`).join('')}</select></label>
+      <label>Tankinhalt (Liter)<input name="tank_liter" inputmode="decimal" value="${esc(v.tank_liter ?? '')}" placeholder="z.B. 50"></label></div>
       <div class="row"><label>Km-Stand<input name="km_stand" type="number" value="${esc(v.km_stand ?? '')}"></label><label>HU/TÜV bis<input name="tuev_bis" type="month" value="${esc(v.tuev_bis)}"></label>
       ${v.rental ? '<label>Status<input value="vermietet" disabled></label>' : `<label>Status<select name="status">${[['verfuegbar', 'verfügbar'], ['werkstatt', 'Werkstatt']].map(([k, l]) => `<option value="${k}" ${v.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`}</div>
       <label>Notizen<textarea name="notizen">${esc(v.notizen)}</textarea></label>
@@ -2478,7 +2664,7 @@ async function viewSettings() {
       const all = await DB.all('vehicles');
       if (all.some((x) => x.kennzeichen === fd.kennzeichen && x.id !== v.id)) return toast('Kennzeichen existiert bereits', true);
       const old = v.id ? await DB.get('vehicles', v.id) : {};
-      const nv = { ...old, ...fd, km_stand: int(fd.km_stand) || 0, status: fd.status || old.status || 'verfuegbar', aktiv: v.id ? e.target.aktiv.checked : true };
+      const nv = { ...old, ...fd, tank_liter: euro(fd.tank_liter) || null, km_stand: int(fd.km_stand) || 0, status: fd.status || old.status || 'verfuegbar', aktiv: v.id ? e.target.aktiv.checked : true };
       if (v.rental && !nv.aktiv) return toast('Vermietetes Fahrzeug kann nicht deaktiviert werden', true);
       await DB.put('vehicles', nv);
       toast('Gespeichert'); viewSettings();
@@ -2489,7 +2675,7 @@ async function viewSettings() {
 
   $('#sf').onsubmit = async (e) => {
     e.preventDefault();
-    await setSettings(Object.fromEntries(new FormData(e.target)));
+    await setSettings({ ...Object.fromEntries(new FormData(e.target)), neue_regeln: $('#neueRegeln').checked ? '1' : '' });
     Sync.markDirty();
     toast('Einstellungen gespeichert');
   };
