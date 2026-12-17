@@ -2576,10 +2576,13 @@ async function viewSettingsBuero() {
 function spritVerlauf(d, t) {
   const v = d.tage?.[t]?.verlauf || [];
   if (!v.length) return '<p class="mut" style="margin:6px 0">Für diesen Tag gibt es keine Einzelwerte. Sie werden erst seit dem 17.12.2026 mittags gespeichert.</p>';
+  const fehlt = (d.tage[t].proben?.length || 0) - v.length;
   const p3 = (x) => x.toLocaleString('de-DE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
   const pfeil = (a, b) => (b == null || a == null ? '' : a > b ? ' <span class="up">▲</span>' : a < b ? ' <span class="down">▼</span>' : ' <span class="mut">=</span>');
   const zeit = (z) => new Date(z).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-  return `<table class="spverlauf"><tr><th>Uhrzeit</th>${Object.values(SORTEN).map((l) => `<th class="num">${l} Ø</th><th class="num">günstigste</th>`).join('')}</tr>
+  return `${fehlt > 0 ? `<p class="mut" style="margin:4px 0 6px">${fehlt} frühere Abfrage${fehlt > 1 ? 'n' : ''} dieses Tages ohne Einzelwerte (vor der Umstellung). Im Tageswert ${fehlt > 1 ? 'sind sie' : 'ist sie'} enthalten.</p>` : ''}
+  <table class="spverlauf"><tr><th rowspan="2">Uhrzeit</th>${Object.values(SORTEN).map((l) => `<th class="num" colspan="2" style="text-align:center">${l}</th>`).join('')}</tr>
+    <tr>${Object.keys(SORTEN).map(() => '<th class="num">Ø aller Tankstellen</th><th class="num">billigste Tankstelle</th>').join('')}</tr>
     ${v.map((x, i) => `<tr><td>${zeit(x.z)}</td>${Object.keys(SORTEN).map((k) => (x[k] ? `<td class="num">${p3(x[k][0])}${pfeil(x[k][0], v[i - 1]?.[k]?.[0])}</td><td class="num mut">${p3(x[k][1])}</td>` : '<td class="num mut">-</td><td class="num mut">-</td>')).join('')}</tr>`).join('')}
   </table>`;
 }
@@ -2606,8 +2609,8 @@ async function viewSprit() {
       <div class="status-line ${alt ? '' : 'ok'}" style="margin-top:12px">Letzte Abfrage: ${fmtDT(d.stand)}${alt ? ' <b>(älter als 3 Stunden)</b>' : ''}</div>
       <div class="actions">${btn}</div></div>
     <div class="card"><h2>Tagesdurchschnitt der letzten 7 Tage</h2>
-      <p class="mut" style="margin-top:-6px">Datum antippen: Verlauf über den Tag (jede Abfrage mit Uhrzeit).</p>
-      <table><tr><th>Tag</th>${Object.values(SORTEN).map((l) => `<th class="num">${l}</th>`).join('')}<th class="num">Abfragen</th></tr>
+      <p class="mut" style="margin-top:-6px">Tageswert = Durchschnitt aller Tankstellen im Umkreis über alle Abfragen des Tages. Abgerechnet wird der höchste Tageswert der letzten 7 Tage (markiert mit „höchster“).<br>Datum antippen: Verlauf über den Tag mit Uhrzeit.</p>
+      <table><tr><th>Tag</th>${Object.values(SORTEN).map((l) => `<th class="num">${l}<br><span class="mut" style="font-weight:400">Tageswert</span></th>`).join('')}<th class="num">Abfragen</th></tr>
       ${tage.slice().reverse().map((t) => `<tr class="sptag" data-tag="${t}"><td><span class="spauf">▸</span> ${fmtTag(t)}${t === tagKey(heute) ? ' <span class="badge res">heute</span>' : ''}</td>${Object.keys(SORTEN).map((k) => { const p = Sprit.schnitt(d, k, t); return `<td class="num">${max[k]?.tag === t ? `<b>${preis(p)}</b> <span class="badge spaet">höchster</span>` : preis(p)}</td>`; }).join('')}<td class="num">${d.tage?.[t]?.proben?.length || 0}</td></tr>
         <tr class="spdet hide" data-det="${t}"><td colspan="${Object.keys(SORTEN).length + 2}">${spritVerlauf(d, t)}</td></tr>`).join('')}
       </table></div>
