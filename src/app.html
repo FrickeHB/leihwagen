@@ -201,7 +201,14 @@ const DB = {
   },
   all: (s) => DB.tx([s], 'readonly', (t) => t.objectStore(s).getAll()),
   get: (s, k) => DB.tx([s], 'readonly', (t) => t.objectStore(s).get(k)),
-  put: (s, v, k) => DB.tx([s], 'readwrite', (t) => t.objectStore(s).put(v, k)),
+  // Vorgänge: PDF-/Cloud-Vermerke der Sicherung nie mit einem älteren Stand überschreiben (z.B. Seite vor der Sicherung geladen)
+  put: async (s, v, k) => {
+    if (s === 'rentals' && v && v.id != null) {
+      const old = await DB.get('rentals', v.id);
+      if (old) for (const f of PDF_FIELDS) if (v[f] === undefined && old[f] !== undefined) v[f] = old[f];
+    }
+    return DB.tx([s], 'readwrite', (t) => t.objectStore(s).put(v, k));
+  },
   del: (s, k) => DB.tx([s], 'readwrite', (t) => t.objectStore(s).delete(k)),
   photosOf: (rid) => DB.tx(['photos'], 'readonly', (t) => t.objectStore('photos').index('rental_id').getAll(rid)),
 };
@@ -247,6 +254,7 @@ async function gitBlobSha(text) {
   return [...new Uint8Array(await crypto.subtle.digest('SHA-1', all))].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 const SIG_FIELDS = ['out_signatur', 'out_sig_vermieter', 'in_signatur', 'in_sig_vermieter'];
+const PDF_FIELDS = ['out_pdf', 'out_pdf_at', 'out_cloud', 'in_pdf', 'in_pdf_at', 'in_cloud'];
 const Sync = {
   api: () => localStorage.gh_api || 'https://api.github.com',
   conflict: null,   // {sha, date} wenn GitHub einen anderen Stand hat
@@ -381,7 +389,10 @@ const Sync = {
   },
   async applyCloud(c, rem, st) {
     const sha = rem.files['cloud-hochgeladen.json'];
-    if (!sha || sha === st.cloudSha) return;
+    if (!sha) return;
+    // auch ohne neue Rückmeldung abgleichen, solange ein Vertrag mit PDF noch keinen Cloud-Haken hat
+    const offen = (await DB.all('rentals')).some((r) => ['out', 'in'].some((ph) => r[ph + '_pdf'] && !r[ph + '_cloud']));
+    if (sha === st.cloudSha && !offen) return;
     const map = await Sync.getJson(c, rem, 'cloud-hochgeladen.json');
     DB.silent = true;
     try {
