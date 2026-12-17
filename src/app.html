@@ -21,6 +21,11 @@ nav a.active { background:rgba(255,255,255,.18); opacity:1; }
 .spbig { font-size:1.6em; font-weight:800; margin:4px 0; }
 tr.zu td { opacity:.55; }
 th.num { text-align:right; }
+tr.sptag { cursor:pointer; } tr.sptag:hover td { background:#f8fafc; }
+.spauf { display:inline-block; width:14px; color:#64748b; }
+tr.spdet > td { background:#f8fafc; padding:6px 10px 12px; }
+.spverlauf th, .spverlauf td { padding:4px 8px; font-size:.92em; }
+.spverlauf .up { color:var(--bad); } .spverlauf .down { color:var(--ok); }
 main { max-width:1100px; margin:0 auto; padding:18px; }
 h1 { font-size:24px; margin:4px 0 16px; } h2 { font-size:19px; margin:0 0 12px; color:var(--blue); }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; }
@@ -2567,6 +2572,17 @@ async function viewSettingsBuero() {
   };
 }
 // ================= Kraftstoffpreise =================
+// Tagesverlauf: je Abfrage Durchschnitt und günstigster Preis, Pfeil gegenüber der Abfrage davor
+function spritVerlauf(d, t) {
+  const v = d.tage?.[t]?.verlauf || [];
+  if (!v.length) return '<p class="mut" style="margin:6px 0">Für diesen Tag gibt es keine Einzelwerte. Sie werden erst seit dem 17.12.2026 mittags gespeichert.</p>';
+  const p3 = (x) => x.toLocaleString('de-DE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const pfeil = (a, b) => (b == null || a == null ? '' : a > b ? ' <span class="up">▲</span>' : a < b ? ' <span class="down">▼</span>' : ' <span class="mut">=</span>');
+  const zeit = (z) => new Date(z).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  return `<table class="spverlauf"><tr><th>Uhrzeit</th>${Object.values(SORTEN).map((l) => `<th class="num">${l} Ø</th><th class="num">günstigste</th>`).join('')}</tr>
+    ${v.map((x, i) => `<tr><td>${zeit(x.z)}</td>${Object.keys(SORTEN).map((k) => (x[k] ? `<td class="num">${p3(x[k][0])}${pfeil(x[k][0], v[i - 1]?.[k]?.[0])}</td><td class="num mut">${p3(x[k][1])}</td>` : '<td class="num mut">-</td><td class="num mut">-</td>')).join('')}</tr>`).join('')}
+  </table>`;
+}
 async function viewSprit() {
   const [sp, vs] = await Promise.all([Sprit.get(), DB.all('vehicles')]);
   const d = sp?.data;
@@ -2590,8 +2606,10 @@ async function viewSprit() {
       <div class="status-line ${alt ? '' : 'ok'}" style="margin-top:12px">Letzte Abfrage: ${fmtDT(d.stand)}${alt ? ' <b>(älter als 3 Stunden)</b>' : ''}</div>
       <div class="actions">${btn}</div></div>
     <div class="card"><h2>Tagesdurchschnitt der letzten 7 Tage</h2>
+      <p class="mut" style="margin-top:-6px">Datum antippen: Verlauf über den Tag (jede Abfrage mit Uhrzeit).</p>
       <table><tr><th>Tag</th>${Object.values(SORTEN).map((l) => `<th class="num">${l}</th>`).join('')}<th class="num">Abfragen</th></tr>
-      ${tage.slice().reverse().map((t) => `<tr><td>${fmtTag(t)}${t === tagKey(heute) ? ' <span class="badge res">heute</span>' : ''}</td>${Object.keys(SORTEN).map((k) => { const p = Sprit.schnitt(d, k, t); return `<td class="num">${max[k]?.tag === t ? `<b>${preis(p)}</b> <span class="badge spaet">höchster</span>` : preis(p)}</td>`; }).join('')}<td class="num">${d.tage?.[t]?.proben?.length || 0}</td></tr>`).join('')}
+      ${tage.slice().reverse().map((t) => `<tr class="sptag" data-tag="${t}"><td><span class="spauf">▸</span> ${fmtTag(t)}${t === tagKey(heute) ? ' <span class="badge res">heute</span>' : ''}</td>${Object.keys(SORTEN).map((k) => { const p = Sprit.schnitt(d, k, t); return `<td class="num">${max[k]?.tag === t ? `<b>${preis(p)}</b> <span class="badge spaet">höchster</span>` : preis(p)}</td>`; }).join('')}<td class="num">${d.tage?.[t]?.proben?.length || 0}</td></tr>
+        <tr class="spdet hide" data-det="${t}"><td colspan="${Object.keys(SORTEN).length + 2}">${spritVerlauf(d, t)}</td></tr>`).join('')}
       </table></div>
     <div class="card"><h2>Unsere Fahrzeuge</h2>
       <table><tr><th>Kennzeichen</th><th>Kraftstoff</th><th class="num">Tank</th><th class="num">Preis heute</th><th class="num">je 1/8 Tank</th><th class="num">Tank leer bis voll</th></tr>
@@ -2606,6 +2624,10 @@ async function viewSprit() {
       </table>
       <p class="mut">Grün = günstigste geöffnete Tankstelle. Geschlossene Tankstellen zählen nicht in den Durchschnitt.<br>Daten: Tankerkönig (tankerkoenig.de), Markttransparenzstelle für Kraftstoffe, Lizenz CC BY 4.0. Ohne Gewähr.</p></div>`;
   }
+  $$('.sptag').forEach((tr) => tr.onclick = () => {
+    const det = $(`[data-det="${tr.dataset.tag}"]`), zu = det.classList.toggle('hide');
+    tr.querySelector('.spauf').textContent = zu ? '▸' : '▾';
+  });
   $('#spLaden').onclick = async () => {
     busy(true, 'Spritpreise werden geladen...');
     try { const neu = await Sprit.laden(); busy(false); toast(neu ? 'Neue Spritpreise geladen' : 'Keine neueren Preise vorhanden'); route(); }
