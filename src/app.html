@@ -215,6 +215,8 @@ const DEFAULTS = {
   neue_regeln: '',
   km_frei: '100',
   km_satz: '1,70',
+  reinigung_leicht: '25,00',
+  reinigung_stark: '50,00',
   vereinbarung: [
     'Bei nicht voll nachgefülltem Tank wird bei Abgabe des Fahrzeuges eine Service-Pauschale von 25,00 € fällig + angefallene Tankrechnung.',
     'Das Fahrzeug kann nur bei Vorlage eines gültigen Führerscheins übergeben werden.',
@@ -902,9 +904,16 @@ function kosten(r, st, jetzt = new Date()) {
   const miete = r.kostenlos ? 0 : Math.round(tage * satz * 100) / 100;
   const z = r.zusatz || {};
   const zusatzManuell = ZUSATZ.reduce((t, [k]) => t + euro(z[k]), 0);
-  const km = kmKosten(r), sprit = spritKosten(r);
-  const zusatz = Math.round((zusatzManuell + (km?.betrag || 0) + (sprit?.betrag || 0)) * 100) / 100;
-  return { satz, tage, miete, zusatz, zusatzManuell, km, sprit, summe: Math.round((miete + zusatz) * 100) / 100, done };
+  const km = kmKosten(r), sprit = spritKosten(r), rein = reinKosten(r);
+  const zusatz = Math.round((zusatzManuell + (km?.betrag || 0) + (sprit?.betrag || 0) + (rein?.betrag || 0)) * 100) / 100;
+  return { satz, tage, miete, zusatz, zusatzManuell, km, sprit, rein, summe: Math.round((miete + zusatz) * 100) / 100, done };
+}
+// Reinigung nach Zustand bei Rückgabe, innen und außen getrennt: sauber 0, leicht / stark = Satz aus dem Check-Out
+function reinKosten(r) {
+  if (r.rein_leicht == null || !r.in_sauber_innen) return null;
+  const satz = (z) => (z === 'stark' ? euro(r.rein_stark) : z === 'leicht' ? euro(r.rein_leicht) : 0);
+  const innen = satz(r.in_sauber_innen), aussen = satz(r.in_sauber_aussen);
+  return { innen, aussen, betrag: Math.round((innen + aussen) * 100) / 100 };
 }
 // Neue Regeln (Einstellung "neue_regeln", beim Check-Out im Vorgang festgehalten):
 // Freikilometer pro Vermietung, danach Satz je km. Kostenlose Vermietung = keine Km-Kosten.
@@ -1680,7 +1689,7 @@ async function viewCheckout(vehicleId, q = {}) {
     try {
       base.customer_id = await upsertCustomer(base, customerId);
       const r = { ...base, status: 'offen', vorgemerkt_am: res ? res.created_at : undefined, tagessatz: st.tagesgebuehr,
-        ...(st.neue_regeln ? { neue_regeln: true, km_frei: int(st.km_frei) || 0, km_satz: euro(st.km_satz) } : {}),
+        ...(st.neue_regeln ? { neue_regeln: true, km_frei: int(st.km_frei) || 0, km_satz: euro(st.km_satz), rein_leicht: euro(st.reinigung_leicht), rein_stark: euro(st.reinigung_stark) } : {}),
         out_km: int(fd.out_km), out_tank: s.out_tank, out_sauber_innen: s.out_sauber_innen, out_sauber_aussen: s.out_sauber_aussen,
         out_signatur: sk, out_sig_vermieter: sv, schluessel_bereit: ohne || undefined };
       if (!res) r.created_at = new Date().toISOString();
@@ -1733,6 +1742,7 @@ async function viewCheckin(id) {
       </div>
       <div class="row" style="margin-top:6px"><div><label>Sauberkeit innen</label>${segHtml('in_sauber_innen', SAUBER, 'sauber')}</div>
       <div><label>Sauberkeit außen</label>${segHtml('in_sauber_aussen', SAUBER, 'sauber')}</div></div>
+      ${r.rein_leicht != null ? '<div id="reinInfo" class="status-line ok" style="margin-top:8px">Reinigung: sauber, keine Kosten.</div>' : ''}
       <label style="margin-top:14px">Fahrzeugfotos (optional)</label><div class="photos" id="phFz"></div>
     </div>
     <div class="card"><h2>Schäden / Mängel nach Fahrtende</h2>
@@ -1784,6 +1794,14 @@ async function viewCheckin(id) {
     box.innerHTML = `Kraftstoff ${esc(SORTEN[vs.sorte])}: fehlt ${8 - s.in_tank}/8 von ${String(vs.tank_liter).replace('.', ',')} l = <b>${String(k.liter).replace('.', ',')} l × ${fmtLiter(vs.preis)} = ${fmtEur(k.betrag)}</b>`
       + (vs.hand ? ' (Preis von Hand)' : `<br><span class="mut">Höchster Tagesdurchschnitt ${fmtTag(vs.von)} bis ${fmtTag(vs.bis)}: ${fmtTag(vs.tag)}${vs.tage_mit_daten < 7 ? `, nur ${vs.tage_mit_daten} von 7 Tagen mit Preisen` : ''}</span>`);
   };
+  const reinShow = () => {
+    if (r.rein_leicht == null) return;
+    const k = reinKosten({ ...r, in_sauber_innen: s.in_sauber_innen, in_sauber_aussen: s.in_sauber_aussen });
+    const t = (z, b) => `${SAUBER_T[z]}${b ? ' ' + fmtEur(b) : ''}`;
+    $('#reinInfo').className = 'status-line' + (k.betrag ? '' : ' ok');
+    $('#reinInfo').innerHTML = k.betrag ? `Reinigung: innen ${t(s.in_sauber_innen, k.innen)}, außen ${t(s.in_sauber_aussen, k.aussen)} = <b>${fmtEur(k.betrag)}</b>` : 'Reinigung: sauber, keine Kosten.';
+  };
+  if (r.rein_leicht != null) $$('[data-seg^="in_sauber"]', f).forEach((g) => g.addEventListener('click', () => setTimeout(reinShow)));
   if (r.neue_regeln) {
     $$('[data-tank]', f).forEach((g) => g.addEventListener('click', () => setTimeout(spritShow)));
     $('#spritPreis').oninput = spritShow;
@@ -1888,6 +1906,7 @@ function rentalsCsv(list, vmap, st) {
     ['Mehr-km', (r) => kosten(r, st).km?.mehr ?? ''], ['Km-Kosten netto', (r) => (kosten(r, st).km ? eu(kosten(r, st).km.betrag) : '')],
     ['Kraftstoff Liter', (r) => (kosten(r, st).sprit ? String(kosten(r, st).sprit.liter).replace('.', ',') : '')], ['Kraftstoff €/l', (r) => (kosten(r, st).sprit ? String(kosten(r, st).sprit.preis).replace('.', ',') : '')],
     ['Kraftstoff netto', (r) => (kosten(r, st).sprit ? eu(kosten(r, st).sprit.betrag) : '')],
+    ['Reinigung Zustand netto', (r) => (kosten(r, st).rein ? eu(kosten(r, st).rein.betrag) : '')],
     ...ZUSATZ.map(([key, l]) => [l, (r) => kz(r, key)]), ['Sonstiges wofür', (r) => r.zusatz?.text], ['Gesamt netto', (r) => (r.status === 'reserviert' ? '' : kosten(r, st).summe.toFixed(2).replace('.', ','))],
     ['Neue Schäden', (r) => (r.in_neue_schaeden ? 'ja' : '')], ['Mitarbeiter Ausgabe', (r) => r.out_mitarbeiter], ['Mitarbeiter Rückgabe', (r) => r.in_mitarbeiter]];
   const cell = (v) => { const t = String(v ?? ''); return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
@@ -2044,6 +2063,7 @@ function kostenCard(r, st) {
       <div>Miete${k.done ? '' : ' bisher'}</div><div>${r.kostenlos ? `<span class="badge frei">kostenlos</span> 0,00 €` : `${k.tage} ${k.tage === 1 ? 'Tag' : 'Tage'} × ${fmtEur(k.satz)} = <b>${fmtEur(k.miete)}</b>`}</div>
       ${k.km ? `<div>Kilometer</div><div>${k.km.gefahren.toLocaleString('de-DE')} km gefahren, ${k.km.frei} frei${k.km.mehr ? `, ${k.km.mehr.toLocaleString('de-DE')} km × ${fmtEur(k.km.satz)} = <b>${fmtEur(k.km.betrag)}</b>${r.kostenlos ? ' (kostenlos)' : ''}` : ': <b>0,00 €</b>'}</div>` : ''}
       ${k.sprit ? `<div>Kraftstoff</div><div>${k.sprit.tank >= 8 ? 'Tank voll: <b>0,00 €</b>' : `fehlt ${8 - k.sprit.tank}/8 = ${String(k.sprit.liter).replace('.', ',')} l × ${fmtLiter(k.sprit.preis)} = <b>${fmtEur(k.sprit.betrag)}</b>`}<br><span class="mut">${esc(SORTEN[k.sprit.sorte] || '')}, ${k.sprit.hand ? 'Preis von Hand eingetragen' : `höchster Tagesdurchschnitt ${fmtTag(k.sprit.von)} bis ${fmtTag(k.sprit.bis)} (${fmtTag(k.sprit.tag)})`}</span></div>` : ''}
+      ${k.rein && k.done ? `<div>Reinigung (Zustand)</div><div>${k.rein.betrag ? `innen ${SAUBER_T[r.in_sauber_innen]}${k.rein.innen ? ' ' + fmtEur(k.rein.innen) : ''}, außen ${SAUBER_T[r.in_sauber_aussen]}${k.rein.aussen ? ' ' + fmtEur(k.rein.aussen) : ''} = <b>${fmtEur(k.rein.betrag)}</b>` : 'sauber: <b>0,00 €</b>'}</div>` : ''}
       ${r.neue_regeln && k.done && !k.sprit && tankRueck(r) < 8 ? `<div>Kraftstoff</div><div><b style="color:var(--bad)">kein Literpreis hinterlegt</b>${Buero.on ? ' <span class="mut">(am Tablet nachtragen)</span>' : ` <input id="spritNach" inputmode="decimal" placeholder="€/l, leer = Durchschnitt" style="max-width:190px;margin:0 6px"><button class="btn small" id="spritNachBtn">Kraftstoffkosten berechnen</button>`}</div>` : ''}
       ${ZUSATZ.filter(([key]) => z[key]).map(([key, l]) => `<div>${esc(l)}${key === 'sonstiges' && z.text ? ' (' + esc(z.text) + ')' : ''}</div><div>${fmtEur(euro(z[key]))}</div>`).join('')}
       <div><b>Gesamt</b></div><div><b id="kostenSumme">${fmtEur(k.summe)}</b>${k.done ? '' : ' <span class="mut">(Stand jetzt, Vorgang noch offen)</span>'}</div></div>
@@ -2051,8 +2071,8 @@ function kostenCard(r, st) {
     <p class="mut" style="margin-top:-6px">Nach der Rücknahme eintragen. Erscheint nur hier, in der Auswertung und im CSV, nicht im Vertrag.${tank ? ' ' + tank : ''}${r.zusatz_pending ? ' <b>Änderung vom Büro, noch nicht am Tablet.</b>' : ''}</p>
     <label class="frei-box ${z.tankpauschale ? 'on' : ''} ${r.neue_regeln && !z.tankpauschale ? 'hide' : ''}" style="margin-bottom:10px"><input type="checkbox" id="z_tankpauschale" ${z.tankpauschale ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on', this.checked)"> Service-Pauschale Nachtanken (${fmtEur(z.tankpauschale ? euro(z.tankpauschale) : euro(st.tankpauschale))})</label>
     <div class="row"><label>Tankrechnung (€)<input id="z_tankrechnung" inputmode="decimal" value="${num(z.tankrechnung)}"></label>
-      <label>Reinigung (€)<input id="z_reinigung" inputmode="decimal" value="${num(z.reinigung)}"></label>
-      <label>Autowäsche (€)<input id="z_waesche" inputmode="decimal" value="${num(z.waesche)}"></label></div>
+      <label>Reinigung${r.rein_leicht != null ? ' zusätzlich' : ''} (€)<input id="z_reinigung" inputmode="decimal" value="${num(z.reinigung)}"></label>
+      <label>Autowäsche${r.rein_leicht != null ? ' zusätzlich' : ''} (€)<input id="z_waesche" inputmode="decimal" value="${num(z.waesche)}"></label></div>
     <div class="row"><label>Sonstiges (€)<input id="z_sonstiges" inputmode="decimal" value="${num(z.sonstiges)}"></label>
       <label>Sonstiges, wofür<input id="z_text" value="${esc(z.text || '')}"></label></div>
     <div class="actions"><button class="btn small" id="zusSave">Zusatzkosten speichern</button></div></div>`;
@@ -2607,9 +2627,11 @@ async function viewSettings() {
       <div class="row"><label>Gebühr pro angebrochenem Kalendertag (€)<input name="tagesgebuehr" value="${esc(st.tagesgebuehr)}"></label>
       <label>Service-Pauschale Nachtanken (€, nur intern)<input name="tankpauschale" value="${esc(st.tankpauschale)}"></label></div>
       <label class="frei-box ${st.neue_regeln ? 'on' : ''}" style="margin:10px 0"><input type="checkbox" id="neueRegeln" ${st.neue_regeln ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on', this.checked)"> Neue Regeln für Kilometer und Kraftstoff (gilt für Ausgaben ab jetzt)</label>
-      <p class="mut" style="margin-top:-4px">Freikilometer pro Vermietung, danach Preis je Kilometer. Kraftstoff: fehlende Achtel × Tankinhalt × höchster Tagesdurchschnitt der letzten 7 Tage (Reiter Kraftstoffpreise). Die Service-Pauschale entfällt dann.</p>
+      <p class="mut" style="margin-top:-4px">Freikilometer pro Vermietung, danach Preis je Kilometer. Kraftstoff: fehlende Achtel × Tankinhalt × höchster Tagesdurchschnitt der letzten 7 Tage (Reiter Kraftstoffpreise). Reinigung nach Zustand bei Rückgabe, innen und außen getrennt. Die Service-Pauschale entfällt dann.</p>
       <div class="row"><label>Freikilometer pro Vermietung<input name="km_frei" inputmode="numeric" value="${esc(st.km_frei)}"></label>
       <label>Preis je Mehrkilometer (€ netto)<input name="km_satz" inputmode="decimal" value="${esc(st.km_satz)}"></label></div>
+      <div class="row"><label>Reinigung leicht verschmutzt (€ netto, je innen / außen)<input name="reinigung_leicht" inputmode="decimal" value="${esc(st.reinigung_leicht)}"></label>
+      <label>Reinigung stark verschmutzt (€ netto, je innen / außen)<input name="reinigung_stark" inputmode="decimal" value="${esc(st.reinigung_stark)}"></label></div>
       <label>Mitarbeiter für die Auswahl bei Ausgabe und Rücknahme (ein Name pro Zeile)<textarea name="mitarbeiter" rows="5" placeholder="leer = Name wird eingetippt">${esc(st.mitarbeiter)}</textarea></label>
       <label>Vereinbarung (eine Zeile pro Punkt, mit "✓" beginnen = Haken statt Punkt)<textarea name="vereinbarung" rows="9">${esc(st.vereinbarung)}</textarea></label>
       <label>Fußzeile im Vertrag<textarea name="fusszeile" rows="4">${esc(st.fusszeile)}</textarea></label>
